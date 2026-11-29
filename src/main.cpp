@@ -1,8 +1,8 @@
 #include <Geode/Geode.hpp>
 #include <Geode/cocos/robtop/keyboard_dispatcher/CCKeyboardDispatcher.h>
+#include <Geode/ui/TextInput.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <string>
-#include <vector>
 
 using namespace geode::prelude;
 
@@ -19,16 +19,59 @@ namespace {
     void sendKey(int code, bool down) {
         sendKeyImpl(CCKeyboardDispatcher::get(), static_cast<enumKeyCodes>(code), down);
     }
+
+    bool charToKey(char c, int& code, bool& shift) {
+        shift = false;
+        if (c >= 'a' && c <= 'z') {
+            code = c - 'a' + 'A';
+            return true;
+        }
+        if (c >= 'A' && c <= 'Z') {
+            code = c;
+            shift = true;
+            return true;
+        }
+        if (c >= '0' && c <= '9') {
+            code = c;
+            return true;
+        }
+        if (c == ' ') {
+            code = 32;
+            return true;
+        }
+        const std::string plain = "-=;,./'[]\\`";
+        const int plainCodes[] = {189, 187, 186, 188, 190, 191, 222, 219, 221, 220, 192};
+        for (size_t i = 0; i < plain.size(); i++) {
+            if (c == plain[i]) {
+                code = plainCodes[i];
+                return true;
+            }
+        }
+        const std::string shifted = "!@#$%^&*()_+:<>?\"{}|~";
+        const int shiftedCodes[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9', '0',
+                                    189, 187, 186, 188, 190, 191, 222, 219, 221, 220, 192};
+        for (size_t i = 0; i < shifted.size(); i++) {
+            if (c == shifted[i]) {
+                code = shiftedCodes[i];
+                shift = true;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::string sentinel() {
+        return std::string(24, '.');
+    }
 }
 
 class $modify(KbPauseLayer, PauseLayer) {
     struct Fields {
-        CCNode* panel = nullptr;
-        CCNode* toggleMenu = nullptr;
-        CCLabelBMFont* info = nullptr;
-        bool shift = false;
-        bool ctrl = false;
-        std::vector<Ref<CCNode>> hidden;
+        bool on = false;
+        bool ignore = false;
+        std::string prev;
+        TextInput* input = nullptr;
+        CCLabelBMFont* status = nullptr;
     };
 
     void customSetup() {
@@ -43,128 +86,95 @@ class $modify(KbPauseLayer, PauseLayer) {
         btn->setPosition(ccp(55.f, win.height - 30.f));
         menu->addChild(btn);
         this->addChild(menu, 100);
-        m_fields->toggleMenu = menu;
+
+        m_fields->status = CCLabelBMFont::create("OFF", "bigFont.fnt");
+        m_fields->status->setScale(0.4f);
+        m_fields->status->setAnchorPoint(ccp(0.f, 0.5f));
+        m_fields->status->setPosition(ccp(100.f, win.height - 30.f));
+        this->addChild(m_fields->status, 100);
     }
 
-    void buildPanel() {
-        auto win = CCDirector::sharedDirector()->getWinSize();
+    void updateStatus() {
+        if (!m_fields->status) return;
+        m_fields->status->setString(m_fields->on ? "ON" : "OFF");
+    }
 
-        auto panel = CCNode::create();
-        panel->setVisible(false);
-        this->addChild(panel, 200);
-        m_fields->panel = panel;
+    void resetInput() {
+        if (!m_fields->input) return;
+        m_fields->ignore = true;
+        m_fields->input->getInputNode()->setString(sentinel());
+        m_fields->prev = sentinel();
+        m_fields->ignore = false;
+    }
 
-        float panelW = 400.f;
-        float panelH = 190.f;
-        auto bg = CCLayerColor::create(ccColor4B{0, 0, 0, 200}, panelW, panelH);
-        bg->setPosition(ccp((win.width - panelW) / 2.f, 4.f));
-        panel->addChild(bg);
+    void tapKey(int code) {
+        sendKey(code, true);
+        sendKey(code, false);
+    }
 
-        auto menu = CCMenu::create();
-        menu->setPosition(ccp(0.f, 0.f));
-        panel->addChild(menu);
+    void typeChar(char c) {
+        int code = 0;
+        bool shift = false;
+        if (!charToKey(c, code, shift)) return;
+        auto* d = CCKeyboardDispatcher::get();
+        if (shift) d->updateModifierKeys(true, false, false, false);
+        tapKey(code);
+        if (shift) d->updateModifierKeys(false, false, false, false);
+    }
 
-        float cx = win.width / 2.f;
-        float top = 4.f + panelH - 28.f;
-        float dy = 28.f;
-        float dx = 36.f;
-
-        auto addBtn = [&](const std::string& text, SEL_MenuHandler sel, int tag, float x, float y, float scale) {
-            auto spr = ButtonSprite::create(text.c_str());
-            spr->setScale(scale);
-            auto btn = CCMenuItemSpriteExtra::create(spr, this, sel);
-            btn->setTag(tag);
-            btn->setPosition(ccp(x, y));
-            menu->addChild(btn);
-        };
-
-        const char* rows[4] = {"1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"};
-        for (int r = 0; r < 4; r++) {
-            std::string row = rows[r];
-            int n = static_cast<int>(row.size());
-            float startX = cx - (n - 1) * dx / 2.f;
-            for (int i = 0; i < n; i++) {
-                addBtn(std::string(1, row[i]), menu_selector(KbPauseLayer::onKey),
-                    static_cast<int>(row[i]), startX + i * dx, top - r * dy, 0.5f);
-            }
+    void onInputChanged(const std::string& text) {
+        if (m_fields->ignore) return;
+        const std::string old = m_fields->prev;
+        size_t common = 0;
+        while (common < old.size() && common < text.size() && old[common] == text[common]) {
+            common++;
         }
-
-        float y4 = top - 4 * dy;
-        float sx = cx - 5 * 56.f / 2.f;
-        addBtn("Esc", menu_selector(KbPauseLayer::onKey), 27, sx, y4, 0.5f);
-        addBtn("Tab", menu_selector(KbPauseLayer::onKey), 9, sx + 56.f, y4, 0.5f);
-        addBtn("Shift", menu_selector(KbPauseLayer::onShift), 0, sx + 112.f, y4, 0.5f);
-        addBtn("Ctrl", menu_selector(KbPauseLayer::onCtrl), 0, sx + 168.f, y4, 0.5f);
-        addBtn("Bksp", menu_selector(KbPauseLayer::onKey), 8, sx + 224.f, y4, 0.5f);
-        addBtn("Enter", menu_selector(KbPauseLayer::onKey), 13, sx + 280.f, y4, 0.5f);
-
-        float y5 = top - 5 * dy;
-        addBtn("Space", menu_selector(KbPauseLayer::onKey), 32, cx - 90.f, y5, 0.5f);
-        addBtn("<", menu_selector(KbPauseLayer::onKey), 37, cx + 40.f, y5, 0.5f);
-        addBtn("^", menu_selector(KbPauseLayer::onKey), 38, cx + 76.f, y5, 0.5f);
-        addBtn("v", menu_selector(KbPauseLayer::onKey), 40, cx + 112.f, y5, 0.5f);
-        addBtn(">", menu_selector(KbPauseLayer::onKey), 39, cx + 148.f, y5, 0.5f);
-
-        m_fields->info = CCLabelBMFont::create("Keyboard", "bigFont.fnt");
-        m_fields->info->setScale(0.3f);
-        m_fields->info->setPosition(ccp(cx, 4.f + panelH - 8.f));
-        panel->addChild(m_fields->info);
-
-        updateInfo();
+        size_t removed = old.size() - common;
+        for (size_t i = 0; i < removed; i++) {
+            tapKey(8);
+        }
+        for (size_t i = common; i < text.size(); i++) {
+            typeChar(text[i]);
+        }
+        m_fields->prev = text;
+        if (text.size() < 6 || text.size() > 60) {
+            resetInput();
+        }
     }
 
-    void updateInfo() {
-        if (!m_fields->info) return;
-        std::string s = "Keyboard   Shift: ";
-        s += m_fields->shift ? "ON" : "OFF";
-        s += "   Ctrl: ";
-        s += m_fields->ctrl ? "ON" : "OFF";
-        m_fields->info->setString(s.c_str());
+    void turnOn() {
+        auto win = CCDirector::sharedDirector()->getWinSize();
+        auto input = TextInput::create(220.f, "Typing...", "bigFont.fnt");
+        input->setPosition(ccp(150.f, win.height - 62.f));
+        input->setCallback([this](const std::string& text) {
+            this->onInputChanged(text);
+        });
+        this->addChild(input, 150);
+        m_fields->input = input;
+        m_fields->on = true;
+        resetInput();
+        input->focus();
+        updateStatus();
     }
 
-    void applyModifiers() {
-        CCKeyboardDispatcher::get()->updateModifierKeys(m_fields->shift, m_fields->ctrl, false, false);
-        updateInfo();
+    void turnOff() {
+        m_fields->ignore = true;
+        if (m_fields->input) {
+            m_fields->input->defocus();
+            m_fields->input->removeFromParent();
+            m_fields->input = nullptr;
+        }
+        m_fields->on = false;
+        m_fields->prev.clear();
+        m_fields->ignore = false;
+        updateStatus();
     }
 
     void onToggleKb(CCObject*) {
-        if (!m_fields->panel) buildPanel();
-        bool show = !m_fields->panel->isVisible();
-        if (show) {
-            m_fields->hidden.clear();
-            for (CCNode* child : this->getChildrenExt()) {
-                if (child == m_fields->panel || child == m_fields->toggleMenu) continue;
-                if (child->isVisible()) {
-                    m_fields->hidden.emplace_back(child);
-                    child->setVisible(false);
-                }
-            }
-            m_fields->panel->setVisible(true);
+        if (m_fields->on) {
+            turnOff();
         } else {
-            m_fields->panel->setVisible(false);
-            for (auto& n : m_fields->hidden) {
-                n->setVisible(true);
-            }
-            m_fields->hidden.clear();
-            m_fields->shift = false;
-            m_fields->ctrl = false;
-            applyModifiers();
+            turnOn();
         }
-    }
-
-    void onShift(CCObject*) {
-        m_fields->shift = !m_fields->shift;
-        applyModifiers();
-    }
-
-    void onCtrl(CCObject*) {
-        m_fields->ctrl = !m_fields->ctrl;
-        applyModifiers();
-    }
-
-    void onKey(CCObject* sender) {
-        int code = static_cast<CCNode*>(sender)->getTag();
-        sendKey(code, true);
-        sendKey(code, false);
     }
 };
