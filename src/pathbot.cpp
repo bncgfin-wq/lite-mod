@@ -120,7 +120,6 @@ class $modify(PathBotLayer, PlayLayer) {
 
     void setupHasCompleted() {
         PlayLayer::setupHasCompleted();
-        auto win = CCDirector::sharedDirector()->getWinSize();
 
         auto menu = CCMenu::create();
         menu->setPosition(ccp(0.f, 0.f));
@@ -215,7 +214,7 @@ class $modify(PathBotLayer, PlayLayer) {
                 m_fields->bestSeg = m_fields->seg;
             }
             if (m_fields->fails >= kFailLimit && m_fields->cpLens.size() > 1) {
-                this->removeLastCheckpoint();
+                this->removeCheckpoint(false);
                 m_fields->cpLens.pop_back();
                 m_fields->macro.resize(m_fields->cpLens.back());
                 m_fields->backups++;
@@ -241,7 +240,8 @@ class $modify(PathBotLayer, PlayLayer) {
             bits.reserve(m_fields->macro.size());
             for (char c : m_fields->macro) bits.push_back(c ? '1' : '0');
             Mod::get()->setSavedValue<std::string>("pathmacro_" + levelKey(), bits);
-            Mod::get()->saveData();
+            auto saved = Mod::get()->saveData();
+            (void)saved;
             notify("Level complete! Macro saved (" + std::to_string(bits.size()) + " frames)", true);
             updateLabel();
         }
