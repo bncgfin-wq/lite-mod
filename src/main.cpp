@@ -102,7 +102,7 @@ class $modify(KbPauseLayer, PauseLayer) {
     void resetInput() {
         if (!m_fields->input) return;
         m_fields->ignore = true;
-        m_fields->input->getInputNode()->setString(sentinel());
+        m_fields->input->setString(sentinel(), false);
         m_fields->prev = sentinel();
         m_fields->ignore = false;
     }
@@ -160,7 +160,7 @@ class $modify(KbPauseLayer, PauseLayer) {
     void turnOff() {
         m_fields->ignore = true;
         if (m_fields->input) {
-            m_fields->input->defocus();
+            m_fields->input->unfocus();
             m_fields->input->removeFromParent();
             m_fields->input = nullptr;
         }
