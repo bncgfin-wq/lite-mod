@@ -1,7 +1,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/cocos/robtop/keyboard_dispatcher/CCKeyboardDispatcher.h>
 #include <Geode/ui/TextInput.hpp>
-#include <Geode/ui/GeodeUI.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <cctype>
@@ -13,6 +12,10 @@
 using namespace geode::prelude;
 
 namespace {
+    bool g_editorOpen = false;
+    std::vector<std::pair<int, float>> g_pendingUp;
+    std::vector<int> g_pendingActions;
+
     struct AliveToken {
         bool alive = true;
     };
@@ -74,73 +77,89 @@ namespace {
         return std::string(24, '.');
     }
 
-    struct KeySpec {
-        bool valid = false;
-        bool isChar = false;
-        char ch = 0;
-        int code = 0;
-    };
+    const char* kActionNames[4] = {"Jump", "Pause", "Restart", "Keyboard OFF"};
+    const char* kActionIds[4] = {"jump", "pause", "restart", "toggle"};
+    const int kActionDefaults[4] = {87, 80, 82, 192};
 
-    KeySpec parseKey(std::string s) {
-        KeySpec k;
-        size_t a = s.find_first_not_of(" \t");
-        if (a == std::string::npos) return k;
-        size_t b = s.find_last_not_of(" \t");
-        s = s.substr(a, b - a + 1);
-        std::string l;
-        for (char c : s) {
-            l.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-        }
-        k.valid = true;
-        if (l == "space") { k.isChar = true; k.ch = ' '; return k; }
-        if (l == "comma") { k.isChar = true; k.ch = ','; return k; }
-        if (l == "enter") { k.code = 13; return k; }
-        if (l == "esc" || l == "escape") { k.code = 27; return k; }
-        if (l == "tab") { k.code = 9; return k; }
-        if (l == "bksp" || l == "backspace") { k.code = 8; return k; }
-        if (l == "left") { k.code = 37; return k; }
-        if (l == "up") { k.code = 38; return k; }
-        if (l == "right") { k.code = 39; return k; }
-        if (l == "down") { k.code = 40; return k; }
-        if (l.size() == 1) { k.isChar = true; k.ch = l[0]; return k; }
-        return KeySpec{};
+    int loadBind(int i) {
+        return Mod::get()->getSavedValue<int>(std::string("bind_") + kActionIds[i], kActionDefaults[i]);
     }
 
-    bool matchesKey(const KeySpec& k, char lc) {
-        return k.valid && k.isChar && k.ch == lc;
+    void saveBind(int i, int code) {
+        Mod::get()->setSavedValue<int>(std::string("bind_") + kActionIds[i], code);
     }
 
-    struct Remap {
-        KeySpec from;
-        KeySpec to;
-    };
-
-    std::vector<Remap> parseRemaps(const std::string& s) {
-        std::vector<Remap> out;
-        size_t start = 0;
-        while (start <= s.size()) {
-            size_t end = s.find(',', start);
-            if (end == std::string::npos) end = s.size();
-            std::string item = s.substr(start, end - start);
-            size_t gt = item.find('>');
-            if (gt != std::string::npos) {
-                Remap r;
-                r.from = parseKey(item.substr(0, gt));
-                r.to = parseKey(item.substr(gt + 1));
-                if (r.from.valid && r.from.isChar && r.to.valid) {
-                    out.push_back(r);
-                }
-            }
-            start = end + 1;
+    std::string keyName(int c) {
+        if (c == 0) return "None";
+        if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+            return std::string(1, static_cast<char>(c));
         }
-        return out;
+        if (c >= 112 && c <= 123) return "F" + std::to_string(c - 111);
+        switch (c) {
+            case 8: return "Backspace";
+            case 9: return "Tab";
+            case 13: return "Enter";
+            case 16: return "Shift";
+            case 17: return "Ctrl";
+            case 27: return "Esc";
+            case 32: return "Space";
+            case 33: return "PageUp";
+            case 34: return "PageDown";
+            case 35: return "End";
+            case 36: return "Home";
+            case 37: return "Left";
+            case 38: return "Up";
+            case 39: return "Right";
+            case 40: return "Down";
+            case 45: return "Insert";
+            case 46: return "Delete";
+            case 186: return ";";
+            case 187: return "=";
+            case 188: return ",";
+            case 189: return "-";
+            case 190: return ".";
+            case 191: return "/";
+            case 192: return "`";
+            case 219: return "[";
+            case 220: return "\\";
+            case 221: return "]";
+            case 222: return "'";
+            default: break;
+        }
+        return "Key " + std::to_string(c);
     }
 }
+
+class KeyListener : public CCLayer {
+protected:
+    bool init() override {
+        if (!CCLayer::init()) return false;
+        this->setKeyboardEnabled(true);
+        this->schedule(schedule_selector(KeyListener::tick));
+        return true;
+    }
+
+    void tick(float dt);
+    void keyDown(enumKeyCodes key, double timestamp) override;
+    void keyUp(enumKeyCodes key, double timestamp) override;
+
+public:
+    static KeyListener* create() {
+        auto ret = new KeyListener();
+        if (ret && ret->init()) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+};
 
 class $modify(KbPlayLayer, PlayLayer) {
     struct Fields {
         bool on = false;
         bool ignore = false;
+        bool jumpHeld = false;
         std::string prev;
         TextInput* input = nullptr;
         std::shared_ptr<AliveToken> token = std::make_shared<AliveToken>();
@@ -149,6 +168,17 @@ class $modify(KbPlayLayer, PlayLayer) {
             token->alive = false;
         }
     };
+
+    void setupHasCompleted() {
+        PlayLayer::setupHasCompleted();
+        auto kl = KeyListener::create();
+        if (kl) this->addChild(kl);
+    }
+
+    bool isPauseOpen() {
+        auto scene = CCDirector::sharedDirector()->getRunningScene();
+        return scene && scene->getChildByType<PauseLayer>(0) != nullptr;
+    }
 
     void resetInput() {
         if (!m_fields->input) return;
@@ -160,7 +190,10 @@ class $modify(KbPlayLayer, PlayLayer) {
 
     void tapKey(int code) {
         sendKey(code, true);
-        sendKey(code, false);
+        int64_t ms = Mod::get()->getSettingValue<int64_t>("key-hold-ms");
+        if (ms < 20) ms = 20;
+        if (ms > 500) ms = 500;
+        g_pendingUp.emplace_back(code, static_cast<float>(ms) / 1000.f);
     }
 
     void typeChar(char c) {
@@ -173,32 +206,33 @@ class $modify(KbPlayLayer, PlayLayer) {
         if (shift) d->updateModifierKeys(false, false, false, false);
     }
 
-    void outputKey(const KeySpec& k) {
-        if (k.isChar) typeChar(k.ch);
-        else tapKey(k.code);
+    void onBoundKey(int code, bool down) {
+        if (code == 0) return;
+        if (code == loadBind(0)) {
+            if (down) {
+                if (!m_fields->jumpHeld && !isPauseOpen()) {
+                    m_fields->jumpHeld = true;
+                    if (m_player1) m_player1->pushButton(PlayerButton::Jump);
+                }
+            } else if (m_fields->jumpHeld) {
+                m_fields->jumpHeld = false;
+                if (m_player1) m_player1->releaseButton(PlayerButton::Jump);
+            }
+        }
+        if (!down) return;
+        if (code == loadBind(1)) g_pendingActions.push_back(1);
+        if (code == loadBind(2)) g_pendingActions.push_back(2);
+        if (code == loadBind(3)) g_pendingActions.push_back(3);
     }
 
-    void doJump() {
-        if (!m_player1) return;
-        m_player1->pushButton(PlayerButton::Jump);
-        int64_t ms = Mod::get()->getSettingValue<int64_t>("jump-hold-ms");
-        if (ms < 20) ms = 20;
-        if (ms > 500) ms = 500;
-        this->scheduleOnce(schedule_selector(KbPlayLayer::releaseJump), static_cast<float>(ms) / 1000.f);
-    }
-
-    void releaseJump(float) {
-        if (m_player1) m_player1->releaseButton(PlayerButton::Jump);
-    }
-
-    void doPause() {
-        auto scene = CCDirector::sharedDirector()->getRunningScene();
-        if (scene && scene->getChildByType<PauseLayer>(0)) return;
-        this->pauseGame(true);
-    }
-
-    void deferOff(float) {
-        turnOff();
+    void runBoundAction(int action) {
+        if (action == 1) {
+            if (!isPauseOpen()) this->pauseGame(true);
+        } else if (action == 2) {
+            if (!isPauseOpen()) this->resetLevel();
+        } else if (action == 3) {
+            turnOff();
+        }
     }
 
     void refocus(float) {
@@ -207,36 +241,6 @@ class $modify(KbPlayLayer, PlayLayer) {
         if (!m_fields->input->isFocused()) {
             m_fields->input->focus();
         }
-    }
-
-    void handleChar(char c) {
-        auto* mod = Mod::get();
-        if (mod->getSettingValue<bool>("enable-binds")) {
-            char lc = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (matchesKey(parseKey(mod->getSettingValue<std::string>("toggle-key")), lc)) {
-                this->scheduleOnce(schedule_selector(KbPlayLayer::deferOff), 0.02f);
-                return;
-            }
-            if (matchesKey(parseKey(mod->getSettingValue<std::string>("jump-key")), lc)) {
-                doJump();
-                return;
-            }
-            if (matchesKey(parseKey(mod->getSettingValue<std::string>("pause-key")), lc)) {
-                doPause();
-                return;
-            }
-            if (matchesKey(parseKey(mod->getSettingValue<std::string>("restart-key")), lc)) {
-                this->resetLevel();
-                return;
-            }
-            for (auto& r : parseRemaps(mod->getSettingValue<std::string>("remaps"))) {
-                if (r.from.ch == lc) {
-                    outputKey(r.to);
-                    return;
-                }
-            }
-        }
-        typeChar(c);
     }
 
     void onInputChanged(const std::string& text) {
@@ -251,7 +255,7 @@ class $modify(KbPlayLayer, PlayLayer) {
             tapKey(8);
         }
         for (size_t i = common; i < text.size(); i++) {
-            handleChar(text[i]);
+            typeChar(text[i]);
         }
         m_fields->prev = text;
         if (text.size() < 6 || text.size() > 60) {
@@ -261,19 +265,8 @@ class $modify(KbPlayLayer, PlayLayer) {
 
     void turnOn() {
         if (m_fields->input) return;
-        auto win = CCDirector::sharedDirector()->getWinSize();
         auto input = TextInput::create(180.f, "Typing...", "bigFont.fnt");
-        input->setPosition(ccp(110.f, win.height - 25.f));
-
-        input->hideBG();
-        input->setTextColor(ccColor4B{0, 0, 0, 0});
-        input->setPlaceholderColor(ccColor4B{0, 0, 0, 0});
-        input->setCaretColor(ccColor4B{0, 0, 0, 0});
-        input->setSelectionColor(ccColor4B{0, 0, 0, 0});
-        if (auto l = input->getContentLabel()) l->setVisible(false);
-        if (auto l = input->getPlaceholderLabel()) l->setVisible(false);
-        if (auto l = input->getCaptionLabel()) l->setVisible(false);
-
+        input->setPosition(ccp(-1000.f, -1000.f));
         auto token = m_fields->token;
         input->setCallback([this, token](const std::string& text) {
             if (!token->alive) return;
@@ -310,6 +303,207 @@ class $modify(KbPlayLayer, PlayLayer) {
 
     bool isKeyboardOn() {
         return m_fields->on;
+    }
+};
+
+void KeyListener::tick(float dt) {
+    for (size_t i = 0; i < g_pendingUp.size();) {
+        g_pendingUp[i].second -= dt;
+        if (g_pendingUp[i].second <= 0.f) {
+            int code = g_pendingUp[i].first;
+            g_pendingUp.erase(g_pendingUp.begin() + i);
+            sendKey(code, false);
+        } else {
+            i++;
+        }
+    }
+    if (!g_pendingActions.empty()) {
+        auto actions = g_pendingActions;
+        g_pendingActions.clear();
+        auto* pl = static_cast<KbPlayLayer*>(PlayLayer::get());
+        if (pl) {
+            for (int a : actions) {
+                pl->runBoundAction(a);
+            }
+        }
+    }
+}
+
+void KeyListener::keyDown(enumKeyCodes key, double) {
+    if (g_editorOpen) return;
+    if (!Mod::get()->getSettingValue<bool>("enable-binds")) return;
+    auto* pl = static_cast<KbPlayLayer*>(PlayLayer::get());
+    if (pl) pl->onBoundKey(static_cast<int>(key), true);
+}
+
+void KeyListener::keyUp(enumKeyCodes key, double) {
+    if (g_editorOpen) return;
+    if (!Mod::get()->getSettingValue<bool>("enable-binds")) return;
+    auto* pl = static_cast<KbPlayLayer*>(PlayLayer::get());
+    if (pl) pl->onBoundKey(static_cast<int>(key), false);
+}
+
+class BindEditor : public CCLayer {
+protected:
+    int m_waiting = -1;
+    CCLabelBMFont* m_labels[4] = {nullptr, nullptr, nullptr, nullptr};
+    CCLabelBMFont* m_status = nullptr;
+    std::vector<Ref<CCNode>> m_hidden;
+
+    bool init() override {
+        if (!CCLayer::init()) return false;
+        g_editorOpen = true;
+        auto win = CCDirector::sharedDirector()->getWinSize();
+        float cx = win.width / 2.f;
+
+        auto bg = CCLayerColor::create(ccColor4B{0, 0, 0, 225});
+        this->addChild(bg);
+
+        auto title = CCLabelBMFont::create("Keybinds", "bigFont.fnt");
+        title->setScale(0.6f);
+        title->setPosition(ccp(cx, win.height - 22.f));
+        this->addChild(title, 2);
+
+        auto menu = CCMenu::create();
+        menu->setPosition(ccp(0.f, 0.f));
+        this->addChild(menu, 5);
+
+        auto addBtn = [&](const char* text, SEL_MenuHandler sel, int tag, float x, float y, float scale) {
+            auto spr = ButtonSprite::create(text);
+            spr->setScale(scale);
+            auto btn = CCMenuItemSpriteExtra::create(spr, this, sel);
+            btn->setTag(tag);
+            btn->setPosition(ccp(x, y));
+            menu->addChild(btn);
+        };
+
+        for (int i = 0; i < 4; i++) {
+            float y = win.height - 60.f - i * 30.f;
+            m_labels[i] = CCLabelBMFont::create("", "bigFont.fnt");
+            m_labels[i]->setScale(0.45f);
+            m_labels[i]->setAnchorPoint(ccp(0.f, 0.5f));
+            m_labels[i]->setPosition(ccp(50.f, y));
+            this->addChild(m_labels[i], 2);
+            addBtn("Set", menu_selector(BindEditor::onSet), i, win.width - 120.f, y, 0.45f);
+            addBtn("X", menu_selector(BindEditor::onUnbind), i, win.width - 60.f, y, 0.45f);
+        }
+
+        m_status = CCLabelBMFont::create("", "bigFont.fnt");
+        m_status->setScale(0.35f);
+        m_status->setPosition(ccp(cx, win.height - 185.f));
+        this->addChild(m_status, 2);
+
+        struct SK {
+            const char* name;
+            int code;
+        };
+        const SK row1[] = {{"Delete", 46}, {"Bksp", 8}, {"Enter", 13}, {"Esc", 27}, {"Tab", 9}, {"Space", 32}};
+        const SK row2[] = {{"Left", 37}, {"Up", 38}, {"Right", 39}, {"Down", 40}, {"Home", 36}, {"End", 35}};
+        float sx = cx - 2.5f * 70.f;
+        for (int i = 0; i < 6; i++) {
+            addBtn(row1[i].name, menu_selector(BindEditor::onSpecial), row1[i].code, sx + i * 70.f, 95.f, 0.4f);
+            addBtn(row2[i].name, menu_selector(BindEditor::onSpecial), row2[i].code, sx + i * 70.f, 65.f, 0.4f);
+        }
+
+        addBtn("Reset", menu_selector(BindEditor::onReset), 0, cx - 60.f, 28.f, 0.5f);
+        addBtn("Done", menu_selector(BindEditor::onDone), 0, cx + 60.f, 28.f, 0.5f);
+
+        this->setKeyboardEnabled(true);
+        this->setKeypadEnabled(true);
+        refresh();
+        return true;
+    }
+
+    void keyDown(enumKeyCodes key, double) override {
+        assign(static_cast<int>(key));
+    }
+
+    void keyBackClicked() override {
+        closeEditor();
+    }
+
+    void refresh() {
+        for (int i = 0; i < 4; i++) {
+            std::string s = std::string(kActionNames[i]) + ": " + keyName(loadBind(i));
+            m_labels[i]->setString(s.c_str());
+            m_labels[i]->setColor(i == m_waiting ? ccColor3B{255, 220, 0} : ccColor3B{255, 255, 255});
+        }
+        if (m_waiting >= 0) {
+            m_status->setString((std::string("Press a key for: ") + kActionNames[m_waiting]).c_str());
+        } else {
+            m_status->setString("Tap Set, then press a key or tap a special key");
+        }
+    }
+
+    void assign(int code) {
+        if (m_waiting < 0) return;
+        saveBind(m_waiting, code);
+        auto r = Mod::get()->saveData();
+        (void)r;
+        m_waiting = -1;
+        refresh();
+    }
+
+    void onSet(CCObject* sender) {
+        m_waiting = static_cast<CCNode*>(sender)->getTag();
+        auto* pl = static_cast<KbPlayLayer*>(PlayLayer::get());
+        if (pl && !pl->isKeyboardOn()) pl->turnOn();
+        refresh();
+    }
+
+    void onUnbind(CCObject* sender) {
+        int i = static_cast<CCNode*>(sender)->getTag();
+        saveBind(i, 0);
+        auto r = Mod::get()->saveData();
+        (void)r;
+        if (m_waiting == i) m_waiting = -1;
+        refresh();
+    }
+
+    void onSpecial(CCObject* sender) {
+        assign(static_cast<CCNode*>(sender)->getTag());
+    }
+
+    void onReset(CCObject*) {
+        for (int i = 0; i < 4; i++) {
+            saveBind(i, kActionDefaults[i]);
+        }
+        auto r = Mod::get()->saveData();
+        (void)r;
+        m_waiting = -1;
+        refresh();
+    }
+
+    void onDone(CCObject*) {
+        closeEditor();
+    }
+
+    void closeEditor() {
+        g_editorOpen = false;
+        for (auto& n : m_hidden) {
+            n->setVisible(true);
+        }
+        m_hidden.clear();
+        this->removeFromParent();
+    }
+
+public:
+    ~BindEditor() override {
+        g_editorOpen = false;
+    }
+
+    void rememberHidden(CCNode* node) {
+        m_hidden.emplace_back(node);
+    }
+
+    static BindEditor* create() {
+        auto ret = new BindEditor();
+        if (ret && ret->init()) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
     }
 };
 
@@ -362,6 +556,14 @@ class $modify(KbPauseLayer, PauseLayer) {
     }
 
     void onBinds(CCObject*) {
-        openSettingsPopup(Mod::get());
+        auto editor = BindEditor::create();
+        if (!editor) return;
+        for (CCNode* child : this->getChildrenExt()) {
+            if (child->isVisible()) {
+                editor->rememberHidden(child);
+                child->setVisible(false);
+            }
+        }
+        this->addChild(editor, 500);
     }
 };
