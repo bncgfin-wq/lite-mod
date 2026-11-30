@@ -10,5 +10,57 @@
   "name": "Lite",
   "version": "v1.0.0",
   "developer": "bncgfin-wq",
-  "description": "Hides particles to reduce lag"
+  "description": "Phone keyboard to game keys with configurable keybinds",
+  "settings": {
+    "enable-binds": {
+      "type": "bool",
+      "name": "Enable keybinds",
+      "description": "Use the keybinds below while the keyboard is ON.",
+      "default": true
+    },
+    "jump-key": {
+      "type": "string",
+      "name": "Jump key",
+      "description": "Typing this key makes the player jump. One character, or: space, comma.",
+      "default": "w"
+    },
+    "pause-key": {
+      "type": "string",
+      "name": "Pause key",
+      "description": "Typing this key opens the pause menu.",
+      "default": "p"
+    },
+    "restart-key": {
+      "type": "string",
+      "name": "Restart key",
+      "description": "Typing this key restarts the level.",
+      "default": "r"
+    },
+    "toggle-key": {
+      "type": "string",
+      "name": "Toggle key",
+      "description": "Typing this key turns the keyboard OFF.",
+      "default": "`"
+    },
+    "remaps": {
+      "type": "string",
+      "name": "Remaps",
+      "description": "Pairs separated by commas, for example q>w,e>space,r>left. Names: space, comma, enter, esc, tab, bksp, left, up, right, down.",
+      "default": ""
+    },
+    "jump-hold-ms": {
+      "type": "int",
+      "name": "Jump hold (ms)",
+      "description": "How long the jump button is held for each keypress.",
+      "default": 70,
+      "min": 20,
+      "max": 500
+    },
+    "keep-open": {
+      "type": "bool",
+      "name": "Keep keyboard open",
+      "description": "Reopen the phone keyboard if it closes while the keyboard is ON.",
+      "default": true
+    }
+  }
 }
