@@ -4,6 +4,7 @@
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <cctype>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -13,7 +14,9 @@ using namespace geode::prelude;
 
 namespace {
     bool g_editorOpen = false;
+    std::function<void(int)> g_capture;
     std::vector<std::pair<int, float>> g_pendingUp;
+    std::vector<std::pair<int, float>> g_pendingBoundUp;
     std::vector<int> g_pendingActions;
 
     struct AliveToken {
@@ -31,6 +34,17 @@ namespace {
 
     void sendKey(int code, bool down) {
         sendKeyImpl(CCKeyboardDispatcher::get(), static_cast<enumKeyCodes>(code), down);
+    }
+
+    template <class L>
+    void clickJump(L* layer, bool down) {
+        if constexpr (requires { layer->handleButton(down, 1, true); }) {
+            layer->handleButton(down, 1, true);
+        } else {
+            if (!layer->m_player1) return;
+            if (down) layer->m_player1->pushButton(PlayerButton::Jump);
+            else layer->m_player1->releaseButton(PlayerButton::Jump);
+        }
     }
 
     bool charToKey(char c, int& code, bool& shift) {
@@ -87,6 +101,20 @@ namespace {
 
     void saveBind(int i, int code) {
         Mod::get()->setSavedValue<int>(std::string("bind_") + kActionIds[i], code);
+    }
+
+    bool sameKey(int bound, int code) {
+        if (bound == 0) return false;
+        if (bound == code) return true;
+        if ((bound == 8 && code == 46) || (bound == 46 && code == 8)) return true;
+        return false;
+    }
+
+    bool isBoundCode(int code) {
+        for (int i = 0; i < 4; i++) {
+            if (sameKey(loadBind(i), code)) return true;
+        }
+        return false;
     }
 
     std::string keyName(int c) {
@@ -189,11 +217,22 @@ class $modify(KbPlayLayer, PlayLayer) {
     }
 
     void tapKey(int code) {
-        sendKey(code, true);
+        if (g_editorOpen) {
+            if (g_capture) g_capture(code);
+            return;
+        }
         int64_t ms = Mod::get()->getSettingValue<int64_t>("key-hold-ms");
         if (ms < 20) ms = 20;
         if (ms > 500) ms = 500;
-        g_pendingUp.emplace_back(code, static_cast<float>(ms) / 1000.f);
+        float hold = static_cast<float>(ms) / 1000.f;
+
+        if (Mod::get()->getSettingValue<bool>("enable-binds") && isBoundCode(code)) {
+            onBoundKey(code, true);
+            g_pendingBoundUp.emplace_back(code, hold);
+            return;
+        }
+        sendKey(code, true);
+        g_pendingUp.emplace_back(code, hold);
     }
 
     void typeChar(char c) {
@@ -208,21 +247,21 @@ class $modify(KbPlayLayer, PlayLayer) {
 
     void onBoundKey(int code, bool down) {
         if (code == 0) return;
-        if (code == loadBind(0)) {
+        if (sameKey(loadBind(0), code)) {
             if (down) {
                 if (!m_fields->jumpHeld && !isPauseOpen()) {
                     m_fields->jumpHeld = true;
-                    if (m_player1) m_player1->pushButton(PlayerButton::Jump);
+                    clickJump(this, true);
                 }
             } else if (m_fields->jumpHeld) {
                 m_fields->jumpHeld = false;
-                if (m_player1) m_player1->releaseButton(PlayerButton::Jump);
+                clickJump(this, false);
             }
         }
         if (!down) return;
-        if (code == loadBind(1)) g_pendingActions.push_back(1);
-        if (code == loadBind(2)) g_pendingActions.push_back(2);
-        if (code == loadBind(3)) g_pendingActions.push_back(3);
+        if (sameKey(loadBind(1), code)) g_pendingActions.push_back(1);
+        if (sameKey(loadBind(2), code)) g_pendingActions.push_back(2);
+        if (sameKey(loadBind(3), code)) g_pendingActions.push_back(3);
     }
 
     void runBoundAction(int action) {
@@ -307,6 +346,8 @@ class $modify(KbPlayLayer, PlayLayer) {
 };
 
 void KeyListener::tick(float dt) {
+    auto* pl = static_cast<KbPlayLayer*>(PlayLayer::get());
+
     for (size_t i = 0; i < g_pendingUp.size();) {
         g_pendingUp[i].second -= dt;
         if (g_pendingUp[i].second <= 0.f) {
@@ -317,10 +358,21 @@ void KeyListener::tick(float dt) {
             i++;
         }
     }
+
+    for (size_t i = 0; i < g_pendingBoundUp.size();) {
+        g_pendingBoundUp[i].second -= dt;
+        if (g_pendingBoundUp[i].second <= 0.f) {
+            int code = g_pendingBoundUp[i].first;
+            g_pendingBoundUp.erase(g_pendingBoundUp.begin() + i);
+            if (pl) pl->onBoundKey(code, false);
+        } else {
+            i++;
+        }
+    }
+
     if (!g_pendingActions.empty()) {
         auto actions = g_pendingActions;
         g_pendingActions.clear();
-        auto* pl = static_cast<KbPlayLayer*>(PlayLayer::get());
         if (pl) {
             for (int a : actions) {
                 pl->runBoundAction(a);
@@ -353,6 +405,7 @@ protected:
     bool init() override {
         if (!CCLayer::init()) return false;
         g_editorOpen = true;
+        g_capture = nullptr;
         auto win = CCDirector::sharedDirector()->getWinSize();
         float cx = win.width / 2.f;
 
@@ -441,11 +494,15 @@ protected:
         auto r = Mod::get()->saveData();
         (void)r;
         m_waiting = -1;
+        g_capture = nullptr;
         refresh();
     }
 
     void onSet(CCObject* sender) {
         m_waiting = static_cast<CCNode*>(sender)->getTag();
+        g_capture = [this](int code) {
+            this->assign(code);
+        };
         auto* pl = static_cast<KbPlayLayer*>(PlayLayer::get());
         if (pl && !pl->isKeyboardOn()) pl->turnOn();
         refresh();
@@ -456,7 +513,10 @@ protected:
         saveBind(i, 0);
         auto r = Mod::get()->saveData();
         (void)r;
-        if (m_waiting == i) m_waiting = -1;
+        if (m_waiting == i) {
+            m_waiting = -1;
+            g_capture = nullptr;
+        }
         refresh();
     }
 
@@ -471,6 +531,7 @@ protected:
         auto r = Mod::get()->saveData();
         (void)r;
         m_waiting = -1;
+        g_capture = nullptr;
         refresh();
     }
 
@@ -480,6 +541,7 @@ protected:
 
     void closeEditor() {
         g_editorOpen = false;
+        g_capture = nullptr;
         for (auto& n : m_hidden) {
             n->setVisible(true);
         }
@@ -490,6 +552,7 @@ protected:
 public:
     ~BindEditor() override {
         g_editorOpen = false;
+        g_capture = nullptr;
     }
 
     void rememberHidden(CCNode* node) {
