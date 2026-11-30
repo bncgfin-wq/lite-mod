@@ -1,12 +1,18 @@
 #include <Geode/Geode.hpp>
 #include <Geode/cocos/robtop/keyboard_dispatcher/CCKeyboardDispatcher.h>
 #include <Geode/ui/TextInput.hpp>
+#include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
+#include <memory>
 #include <string>
 
 using namespace geode::prelude;
 
 namespace {
+    struct AliveToken {
+        bool alive = true;
+    };
+
     template <class D>
     bool sendKeyImpl(D* d, enumKeyCodes key, bool down) {
         if constexpr (requires { d->dispatchKeyboardMSG(key, down, false, 0.0); }) {
@@ -65,39 +71,18 @@ namespace {
     }
 }
 
-class $modify(KbPauseLayer, PauseLayer) {
+class $modify(KbPlayLayer, PlayLayer) {
     struct Fields {
         bool on = false;
         bool ignore = false;
         std::string prev;
         TextInput* input = nullptr;
-        CCLabelBMFont* status = nullptr;
+        std::shared_ptr<AliveToken> token = std::make_shared<AliveToken>();
+
+        ~Fields() {
+            token->alive = false;
+        }
     };
-
-    void customSetup() {
-        PauseLayer::customSetup();
-        auto win = CCDirector::sharedDirector()->getWinSize();
-
-        auto menu = CCMenu::create();
-        menu->setPosition(ccp(0.f, 0.f));
-        auto spr = ButtonSprite::create("Keyboard");
-        spr->setScale(0.5f);
-        auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(KbPauseLayer::onToggleKb));
-        btn->setPosition(ccp(55.f, win.height - 30.f));
-        menu->addChild(btn);
-        this->addChild(menu, 100);
-
-        m_fields->status = CCLabelBMFont::create("OFF", "bigFont.fnt");
-        m_fields->status->setScale(0.4f);
-        m_fields->status->setAnchorPoint(ccp(0.f, 0.5f));
-        m_fields->status->setPosition(ccp(100.f, win.height - 30.f));
-        this->addChild(m_fields->status, 100);
-    }
-
-    void updateStatus() {
-        if (!m_fields->status) return;
-        m_fields->status->setString(m_fields->on ? "ON" : "OFF");
-    }
 
     void resetInput() {
         if (!m_fields->input) return;
@@ -143,18 +128,20 @@ class $modify(KbPauseLayer, PauseLayer) {
     }
 
     void turnOn() {
+        if (m_fields->input) return;
         auto win = CCDirector::sharedDirector()->getWinSize();
-        auto input = TextInput::create(220.f, "Typing...", "bigFont.fnt");
-        input->setPosition(ccp(150.f, win.height - 62.f));
-        input->setCallback([this](const std::string& text) {
+        auto input = TextInput::create(180.f, "Typing...", "bigFont.fnt");
+        input->setPosition(ccp(110.f, win.height - 25.f));
+        auto token = m_fields->token;
+        input->setCallback([this, token](const std::string& text) {
+            if (!token->alive) return;
             this->onInputChanged(text);
         });
-        this->addChild(input, 150);
+        this->addChild(input, 1000);
         m_fields->input = input;
         m_fields->on = true;
         resetInput();
         input->focus();
-        updateStatus();
     }
 
     void turnOff() {
@@ -167,14 +154,54 @@ class $modify(KbPauseLayer, PauseLayer) {
         m_fields->on = false;
         m_fields->prev.clear();
         m_fields->ignore = false;
-        updateStatus();
     }
 
-    void onToggleKb(CCObject*) {
+    void toggleKeyboard() {
         if (m_fields->on) {
             turnOff();
         } else {
             turnOn();
         }
+    }
+};
+
+class $modify(KbPauseLayer, PauseLayer) {
+    struct Fields {
+        CCLabelBMFont* status = nullptr;
+    };
+
+    void customSetup() {
+        PauseLayer::customSetup();
+        auto win = CCDirector::sharedDirector()->getWinSize();
+
+        auto menu = CCMenu::create();
+        menu->setPosition(ccp(0.f, 0.f));
+        auto spr = ButtonSprite::create("Keyboard");
+        spr->setScale(0.5f);
+        auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(KbPauseLayer::onToggleKb));
+        btn->setPosition(ccp(55.f, win.height - 30.f));
+        menu->addChild(btn);
+        this->addChild(menu, 100);
+
+        m_fields->status = CCLabelBMFont::create("OFF", "bigFont.fnt");
+        m_fields->status->setScale(0.4f);
+        m_fields->status->setAnchorPoint(ccp(0.f, 0.5f));
+        m_fields->status->setPosition(ccp(100.f, win.height - 30.f));
+        this->addChild(m_fields->status, 100);
+        updateStatus();
+    }
+
+    void updateStatus() {
+        if (!m_fields->status) return;
+        auto* pl = static_cast<KbPlayLayer*>(PlayLayer::get());
+        bool on = pl && pl->m_fields->on;
+        m_fields->status->setString(on ? "ON" : "OFF");
+    }
+
+    void onToggleKb(CCObject*) {
+        auto* pl = static_cast<KbPlayLayer*>(PlayLayer::get());
+        if (!pl) return;
+        pl->toggleKeyboard();
+        updateStatus();
     }
 };
