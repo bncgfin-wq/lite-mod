@@ -7,32 +7,39 @@
     "ios": "2.2091"
   },
   "id": "bncgfin-wq.lite",
-  "name": "Input Buffer",
+  "name": "Click Correction",
   "version": "v1.0.0",
   "developer": "bncgfin-wq",
-  "description": "Buffers a jump pressed shortly before landing.",
+  "description": "Fixes clicks that arrive a few frames early.",
   "settings": {
     "enabled": {
       "type": "bool",
       "name": "Enabled",
-      "description": "Turn input buffering on or off.",
+      "description": "Turn click correction on or off.",
       "default": true
     },
-    "buffer-ms": {
-      "type": "int",
-      "name": "Buffer window (ms)",
-      "description": "How early before landing a jump press is still remembered.",
-      "default": 100,
-      "min": 20,
-      "max": 300
+    "mode": {
+      "type": "string",
+      "name": "Mode",
+      "description": "Fix early clicks: a click in the air is applied on landing if it lands within the window. Delay all clicks: every click is shifted later.",
+      "default": "Fix early clicks",
+      "one-of": ["Fix early clicks", "Delay all clicks"]
     },
-    "hold-ms": {
+    "correction-frames": {
       "type": "int",
-      "name": "Hold after buffered jump (ms)",
-      "description": "How long the jump button is held when a buffered jump fires.",
-      "default": 60,
-      "min": 20,
-      "max": 300
+      "name": "Click correction (frames)",
+      "description": "How many frames of correction. 0 turns it off.",
+      "default": 1,
+      "min": 0,
+      "max": 30
+    },
+    "hold-frames": {
+      "type": "int",
+      "name": "Hold after corrected click (frames)",
+      "description": "How long the button is held when a corrected jump fires (Fix early clicks mode).",
+      "default": 3,
+      "min": 1,
+      "max": 30
     }
   }
 }
