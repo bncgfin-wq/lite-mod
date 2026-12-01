@@ -302,6 +302,14 @@ class $modify(KbPlayLayer, PlayLayer) {
         }
     }
 
+    void pollInput(float) {
+        if (!m_fields->input || m_fields->ignore) return;
+        std::string cur = m_fields->input->getString();
+        if (cur != m_fields->prev) {
+            onInputChanged(cur);
+        }
+    }
+
     void turnOn() {
         if (m_fields->input) return;
         auto input = TextInput::create(180.f, "Typing...", "bigFont.fnt");
@@ -317,10 +325,12 @@ class $modify(KbPlayLayer, PlayLayer) {
         resetInput();
         input->focus();
         this->schedule(schedule_selector(KbPlayLayer::refocus), 0.4f);
+        this->schedule(schedule_selector(KbPlayLayer::pollInput));
     }
 
     void turnOff() {
         this->unschedule(schedule_selector(KbPlayLayer::refocus));
+        this->unschedule(schedule_selector(KbPlayLayer::pollInput));
         m_fields->ignore = true;
         if (m_fields->input) {
             m_fields->input->unfocus();
