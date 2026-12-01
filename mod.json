@@ -7,30 +7,32 @@
     "ios": "2.2091"
   },
   "id": "bncgfin-wq.lite",
-  "name": "Lite",
+  "name": "Input Buffer",
   "version": "v1.0.0",
   "developer": "bncgfin-wq",
-  "description": "Phone keyboard to game keys with press-to-bind keybinds",
+  "description": "Buffers a jump pressed shortly before landing.",
   "settings": {
-    "enable-binds": {
+    "enabled": {
       "type": "bool",
-      "name": "Enable keybinds",
-      "description": "Use the keybinds set in the Binds editor.",
+      "name": "Enabled",
+      "description": "Turn input buffering on or off.",
       "default": true
     },
-    "key-hold-ms": {
+    "buffer-ms": {
       "type": "int",
-      "name": "Key hold (ms)",
-      "description": "How long a key typed on the phone keyboard stays pressed.",
-      "default": 70,
+      "name": "Buffer window (ms)",
+      "description": "How early before landing a jump press is still remembered.",
+      "default": 100,
       "min": 20,
-      "max": 500
+      "max": 300
     },
-    "keep-open": {
-      "type": "bool",
-      "name": "Keep keyboard open",
-      "description": "Reopen the phone keyboard if it closes while the keyboard is ON.",
-      "default": true
+    "hold-ms": {
+      "type": "int",
+      "name": "Hold after buffered jump (ms)",
+      "description": "How long the jump button is held when a buffered jump fires.",
+      "default": 60,
+      "min": 20,
+      "max": 300
     }
   }
 }
