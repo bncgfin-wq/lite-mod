@@ -1,6 +1,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,7 @@ namespace {
         bool pending = false;
         bool userHolding = false;
         int left = 0;
+        double lastYv = 0.0;
     };
 
     struct Release {
@@ -28,6 +30,9 @@ namespace {
     Release g_rel[2];
     std::vector<Queued> g_queue;
     bool g_firing = false;
+    int g_fixed = 0;
+    int g_skipped = 0;
+    int g_delayed = 0;
 
     bool holdMode(PlayerObject* p) {
         return p->m_isShip || p->m_isBird || p->m_isDart || p->m_isSwing;
@@ -85,6 +90,7 @@ class $modify(CorrGameLayer, GJBaseGameLayer) {
                 g_slot[idx].pending = true;
                 g_slot[idx].userHolding = true;
                 g_slot[idx].left = n;
+                g_slot[idx].lastYv = p->m_yVelocity;
             } else {
                 g_slot[idx].pending = false;
             }
@@ -97,9 +103,38 @@ class $modify(CorrGameLayer, GJBaseGameLayer) {
 };
 
 class $modify(CorrPlayLayer, PlayLayer) {
+    struct Fields {
+        CCLabelBMFont* label = nullptr;
+        int lastSum = -1;
+    };
+
+    void updateLabel() {
+        if (!m_fields->label) return;
+        m_fields->label->setVisible(Mod::get()->getSettingValue<bool>("show-indicator"));
+        std::string s;
+        if (delayMode()) {
+            s = "Delayed " + std::to_string(g_delayed);
+        } else {
+            s = "Fixed " + std::to_string(g_fixed) + "  Skipped " + std::to_string(g_skipped);
+        }
+        m_fields->label->setString(s.c_str());
+    }
+
     void setupHasCompleted() {
         clearState();
+        g_fixed = 0;
+        g_skipped = 0;
+        g_delayed = 0;
         PlayLayer::setupHasCompleted();
+
+        auto win = CCDirector::sharedDirector()->getWinSize();
+        m_fields->label = CCLabelBMFont::create("", "bigFont.fnt");
+        m_fields->label->setScale(0.3f);
+        m_fields->label->setAnchorPoint(ccp(0.f, 0.5f));
+        m_fields->label->setPosition(ccp(8.f, win.height - 14.f));
+        m_fields->label->setOpacity(170);
+        this->addChild(m_fields->label, 1000);
+        updateLabel();
     }
 
     void resetLevel() {
@@ -133,12 +168,15 @@ class $modify(CorrPlayLayer, PlayLayer) {
                 g_firing = true;
                 this->handleButton(q.down, 1, q.p1);
                 g_firing = false;
+                if (q.down) g_delayed++;
             } else {
                 i++;
             }
         }
 
         int holdFrames = readFrames("hold-frames", 1, 30);
+        bool cancelOnLaunch = Mod::get()->getSettingValue<bool>("cancel-on-launch");
+
         for (int idx = 0; idx < 2; idx++) {
             PlayerObject* p = idx == 0 ? m_player1 : m_player2;
             if (!p) continue;
@@ -153,21 +191,41 @@ class $modify(CorrPlayLayer, PlayLayer) {
                 }
             }
 
-            if (g_slot[idx].pending) {
-                g_slot[idx].left--;
-                if (p->m_isOnGround && !holdMode(p) && !p->m_isDead) {
+            if (!g_slot[idx].pending) continue;
+
+            g_slot[idx].left--;
+            bool landed = p->m_isOnGround && !holdMode(p) && !p->m_isDead;
+
+            if (!landed && cancelOnLaunch) {
+                double yv = p->m_yVelocity;
+                double d = (yv - g_slot[idx].lastYv) * (p->m_isUpsideDown ? -1.0 : 1.0);
+                g_slot[idx].lastYv = yv;
+                if (d > 1e-6) {
                     g_slot[idx].pending = false;
-                    if (!g_slot[idx].userHolding) {
-                        g_firing = true;
-                        this->handleButton(true, 1, idx == 0);
-                        g_firing = false;
-                        g_rel[idx].active = true;
-                        g_rel[idx].left = holdFrames;
-                    }
-                } else if (g_slot[idx].left <= 0) {
-                    g_slot[idx].pending = false;
+                    g_skipped++;
+                    continue;
                 }
             }
+
+            if (landed) {
+                g_slot[idx].pending = false;
+                if (!g_slot[idx].userHolding) {
+                    g_firing = true;
+                    this->handleButton(true, 1, idx == 0);
+                    g_firing = false;
+                    g_rel[idx].active = true;
+                    g_rel[idx].left = holdFrames;
+                    g_fixed++;
+                }
+            } else if (g_slot[idx].left <= 0) {
+                g_slot[idx].pending = false;
+            }
+        }
+
+        int sum = g_fixed + g_skipped + g_delayed;
+        if (sum != m_fields->lastSum) {
+            m_fields->lastSum = sum;
+            updateLabel();
         }
     }
 };
