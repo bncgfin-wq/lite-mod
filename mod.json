@@ -8,7 +8,7 @@
   },
   "id": "bncgfin-wq.lite",
   "name": "Click Correction",
-  "version": "v1.0.0",
+  "version": "v1.1.0",
   "developer": "bncgfin-wq",
   "description": "Fixes clicks that arrive a few frames early.",
   "settings": {
@@ -40,6 +40,18 @@
       "default": 3,
       "min": 1,
       "max": 30
+    },
+    "cancel-on-launch": {
+      "type": "bool",
+      "name": "Cancel if launched",
+      "description": "If an orb or pad launches the player after the click, drop the buffered click so it does not jump twice.",
+      "default": true
+    },
+    "show-indicator": {
+      "type": "bool",
+      "name": "Show indicator",
+      "description": "Show how many clicks were fixed, skipped, or delayed in the top left of the level.",
+      "default": true
     }
   }
 }
