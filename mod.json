@@ -7,51 +7,24 @@
     "ios": "2.2091"
   },
   "id": "bncgfin-wq.lite",
-  "name": "Click Correction",
-  "version": "v1.1.0",
+  "name": "FPS Bypass + Copy Icons",
+  "version": "v1.3.0",
   "developer": "bncgfin-wq",
-  "description": "Fixes clicks that arrive a few frames early.",
+  "description": "FPS bypass in the video settings, and a Copy Icons button on other players' profiles.",
   "settings": {
-    "enabled": {
+    "fps-enabled": {
       "type": "bool",
-      "name": "Enabled",
-      "description": "Turn click correction on or off.",
-      "default": true
+      "name": "FPS Bypass",
+      "description": "Turn the FPS bypass on or off. Restart the game after changing this here.",
+      "default": false
     },
-    "mode": {
-      "type": "string",
-      "name": "Mode",
-      "description": "Fix early clicks: a click in the air is applied on landing if it lands within the window. Delay all clicks: every click is shifted later.",
-      "default": "Fix early clicks",
-      "one-of": ["Fix early clicks", "Delay all clicks"]
-    },
-    "correction-frames": {
+    "fps-target": {
       "type": "int",
-      "name": "Click correction (frames)",
-      "description": "How many frames of correction. 0 turns it off.",
-      "default": 1,
-      "min": 0,
-      "max": 30
-    },
-    "hold-frames": {
-      "type": "int",
-      "name": "Hold after corrected click (frames)",
-      "description": "How long the button is held when a corrected jump fires (Fix early clicks mode).",
-      "default": 3,
-      "min": 1,
-      "max": 30
-    },
-    "cancel-on-launch": {
-      "type": "bool",
-      "name": "Cancel if launched",
-      "description": "If an orb or pad launches the player after the click, drop the buffered click so it does not jump twice.",
-      "default": true
-    },
-    "show-indicator": {
-      "type": "bool",
-      "name": "Show indicator",
-      "description": "Show how many clicks were fixed, skipped, or delayed in the top left of the level.",
-      "default": true
+      "name": "Target FPS",
+      "description": "Frame rate to use. Best values: 60, 80, 120, 240. Restart the game after changing this here.",
+      "default": 240,
+      "min": 30,
+      "max": 1000
     }
   }
 }
