@@ -7,24 +7,36 @@
     "ios": "2.2091"
   },
   "id": "bncgfin-wq.lite",
-  "name": "FPS Bypass + Copy Icons",
-  "version": "v1.3.0",
+  "name": "Click Indicator + Copy Icons",
+  "version": "v1.6.0",
   "developer": "bncgfin-wq",
-  "description": "FPS bypass in the video settings, and a Copy Icons button on other players' profiles.",
+  "description": "In practice mode, shows the clicks you passed (failed clicks vanish when you respawn), with an input tower for P1 and P2. Also adds a Copy Icons button on other players' profiles.",
   "settings": {
-    "fps-enabled": {
+    "indicator-enabled": {
       "type": "bool",
-      "name": "FPS Bypass",
-      "description": "Turn the FPS bypass on or off. Restart the game after changing this here.",
-      "default": false
+      "name": "Click Indicator",
+      "description": "Show click markers in the level.",
+      "default": true
     },
-    "fps-target": {
+    "practice-only": {
+      "type": "bool",
+      "name": "Practice mode only",
+      "description": "Only show the indicator and tower in practice mode.",
+      "default": true
+    },
+    "tower-enabled": {
+      "type": "bool",
+      "name": "Input Tower",
+      "description": "Show the P1/P2 input tower at the left of the screen.",
+      "default": true
+    },
+    "bar-opacity": {
       "type": "int",
-      "name": "Target FPS",
-      "description": "Frame rate to use. Best values: 60, 80, 120, 240. Restart the game after changing this here.",
-      "default": 240,
+      "name": "Marker opacity",
+      "description": "How visible the markers are (30 to 255).",
+      "default": 160,
       "min": 30,
-      "max": 1000
+      "max": 255
     }
   }
 }
