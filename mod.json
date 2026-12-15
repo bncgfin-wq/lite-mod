@@ -8,26 +8,62 @@
   },
   "id": "bncgfin-wq.lite",
   "name": "Click Indicator + Copy Icons",
-  "version": "v1.1.0",
+  "version": "v1.9.0",
   "developer": "bncgfin-wq",
-  "description": "Save your passed clicks into named slots (pause menu and end screen) and see them in the level as press and release markers. Also adds a Copy Icons button on other players' profiles.",
+  "description": "Save your passed clicks into named slots that work on any level, see them in the level and in a perspective input tower with hit judgement. Also adds a Copy Icons button on other players' profiles.",
   "settings": {
+    "slots-global": {
+      "type": "bool",
+      "name": "Global slots",
+      "description": "On: saved slots can be loaded on any level. Off: slots are kept separately for each level (your old per-level slots show up again).",
+      "default": true
+    },
     "indicator-enabled": {
       "type": "bool",
       "name": "Click Indicator",
-      "description": "Show the loaded slot in the level: white line = press, colored block = hold, colored line = release.",
+      "description": "Show the loaded slot in the level.",
       "default": true
     },
     "tower-enabled": {
       "type": "bool",
       "name": "Input Tower",
-      "description": "Show the P1/P2 input tower at the left of the screen.",
+      "description": "Show the P1/P2 input tower.",
       "default": true
+    },
+    "judge-enabled": {
+      "type": "bool",
+      "name": "Hit Judgement",
+      "description": "Judge your clicks against the loaded slot (PERFECT / GOOD / EARLY / LATE / MISS).",
+      "default": true
+    },
+    "tower-x": {
+      "type": "int",
+      "name": "Tower X",
+      "description": "Horizontal position of the tower. You can also move it from the pause menu.",
+      "default": 18,
+      "min": 0,
+      "max": 600
+    },
+    "tower-y": {
+      "type": "int",
+      "name": "Tower Y",
+      "description": "Vertical position of the tower. You can also move it from the pause menu.",
+      "default": 42,
+      "min": 0,
+      "max": 320
+    },
+    "tower-scale": {
+      "type": "int",
+      "name": "Tower size (%)",
+      "description": "Size of the tower in percent.",
+      "default": 100,
+      "min": 40,
+      "max": 250
     },
     "bar-opacity": {
       "type": "int",
       "name": "Marker opacity",
-      "description": "How visible the markers are (30 to 255). Load a slot again after changing this.",
+      "description": "How visible the markers in the level are (30 to 255). Load a slot again after changing this.",
       "default": 160,
       "min": 30,
       "max": 255
