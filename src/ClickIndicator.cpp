@@ -2,22 +2,27 @@
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/modify/PauseLayer.hpp>
+#include <Geode/modify/EndLevelLayer.hpp>
 
 using namespace geode::prelude;
 
 static constexpr float BAR_Y = -1000.f;
 static constexpr float BAR_H = 6000.f;
-static constexpr size_t MAX_MARKS = 400;
+static constexpr size_t MAX_MARKS = 3000;
+
+// Urutan tumpukan penanda di level. Makin besar = makin di atas objek.
+static constexpr int Z_BASE = 100000;
 
 // Tower (0,0 = kiri bawah layar). Ubah kalau kurang pas.
 static constexpr float TOWER_X = 20.f;
 static constexpr float TOWER_Y = 60.f;
 static constexpr float TOWER_W = 20.f;
 static constexpr float TOWER_H = 140.f;
-static constexpr float LOOKAHEAD = 360.f;  // jarak level yang terlihat di tower
+static constexpr float LOOKAHEAD = 360.f;
 
-// Baris kontrol di menu pause. Naikkan angkanya kalau menimpa slider.
-static constexpr float UI_Y = 16.f;
+// Baris tombol slot. Ubah kalau menimpa tombol lain.
+static constexpr float PAUSE_ROW_Y = 16.f;   // dari bawah layar
+static constexpr float END_ROW_Y = -78.f;    // dari tengah layar (minus = ke bawah)
 
 struct Note {
     float x1;
@@ -26,9 +31,6 @@ struct Note {
 };
 
 struct ClickMark {
-    CCLayerColor* press = nullptr;
-    CCLayerColor* span = nullptr;
-    CCLayerColor* release = nullptr;
     PlayerObject* player = nullptr;
     float startX = 0.f;
     float endX = 0.f;
@@ -41,10 +43,8 @@ static CCLayerColor* makeBar(ccColor4B color, float x, float w) {
     return bar;
 }
 
-static void removeMarkNodes(ClickMark& m) {
-    if (m.press) m.press->removeFromParent();
-    if (m.span) m.span->removeFromParent();
-    if (m.release) m.release->removeFromParent();
+static void notify(std::string const& msg, bool ok) {
+    Notification::create(msg, ok ? NotificationIcon::Success : NotificationIcon::Error)->show();
 }
 
 static std::string cleanName(std::string const& s) {
@@ -116,20 +116,9 @@ struct $modify(IndicatorLayer, PlayLayer) {
         CCLayerColor* fill1 = nullptr;
         CCLayerColor* fill2 = nullptr;
         std::vector<Note> guide;
-        std::vector<CCLayerColor*> guideNodes;
+        std::vector<CCLayerColor*> guideNodes;  // balok di tower
+        CCNode* guideLayer = nullptr;           // garis di level
     };
-
-    bool practiceOk() {
-        if (Mod::get()->getSettingValue<bool>("practice-only") && !m_isPracticeMode) {
-            return false;
-        }
-        return true;
-    }
-
-    bool shouldShow() {
-        if (!Mod::get()->getSettingValue<bool>("indicator-enabled")) return false;
-        return practiceOk();
-    }
 
     std::string levelBase() {
         int id = m_level ? m_level->m_levelID.value() : 0;
@@ -181,6 +170,10 @@ struct $modify(IndicatorLayer, PlayLayer) {
             if (n) n->removeFromParent();
         }
         m_fields->guideNodes.clear();
+        if (m_fields->guideLayer) {
+            m_fields->guideLayer->removeFromParent();
+            m_fields->guideLayer = nullptr;
+        }
     }
 
     void unloadGuide() {
@@ -191,12 +184,35 @@ struct $modify(IndicatorLayer, PlayLayer) {
     void buildGuideNodes() {
         buildTower();
         clearGuideNodes();
+
+        auto op = static_cast<GLubyte>(Mod::get()->getSettingValue<int64_t>("bar-opacity"));
+
+        CCNode* layer = nullptr;
+        if (m_objectLayer) {
+            layer = CCNode::create();
+            m_objectLayer->addChild(layer, Z_BASE);
+            m_fields->guideLayer = layer;
+        }
+
         for (auto const& n : m_fields->guide) {
-            ccColor3B c = n.p2 ? ccColor3B{255, 160, 230} : ccColor3B{150, 255, 255};
-            auto node = CCLayerColor::create(ccColor4B{c.r, c.g, c.b, 220}, TOWER_W, 3.f);
-            node->setVisible(false);
-            m_fields->tower->addChild(node, 2);
-            m_fields->guideNodes.push_back(node);
+            ccColor3B c = n.p2 ? ccColor3B{255, 90, 200} : ccColor3B{0, 230, 255};
+            ccColor3B tc = n.p2 ? ccColor3B{255, 160, 230} : ccColor3B{150, 255, 255};
+
+            auto tnode = CCLayerColor::create(ccColor4B{tc.r, tc.g, tc.b, 220}, TOWER_W, 3.f);
+            tnode->setVisible(false);
+            m_fields->tower->addChild(tnode, 2);
+            m_fields->guideNodes.push_back(tnode);
+
+            if (layer) {
+                float w = n.x2 - n.x1;
+                if (w < 1.f) w = 1.f;
+                auto span = makeBar(ccColor4B{c.r, c.g, c.b, static_cast<GLubyte>(op * 0.6f)}, n.x1, w);
+                auto press = makeBar(ccColor4B{255, 255, 255, op}, n.x1 - 1.f, 2.f);
+                auto rel = makeBar(ccColor4B{c.r, c.g, c.b, op}, n.x2, 2.f);
+                layer->addChild(span, 0);
+                layer->addChild(press, 1);
+                layer->addChild(rel, 1);
+            }
         }
     }
 
@@ -227,10 +243,8 @@ struct $modify(IndicatorLayer, PlayLayer) {
 
     int saveSlot(std::string const& name) {
         std::vector<Note> notes;
-        float px = m_player1 ? m_player1->getPositionX() : 0.f;
         for (auto const& m : m_fields->marks) {
-            float x2 = m.open ? px : m.endX;
-            if (x2 < m.startX) x2 = m.startX;
+            float x2 = m.endX < m.startX ? m.startX : m.endX;
             bool p2 = m.player && m.player->m_isSecondPlayer;
             notes.push_back(Note{m.startX, x2, p2});
         }
@@ -267,18 +281,15 @@ struct $modify(IndicatorLayer, PlayLayer) {
         setTower(false, false);
         setTower(true, false);
 
+        // Posisi respawn (checkpoint atau awal level)
         float rx = m_player1 ? m_player1->getPositionX() : 0.f;
 
         auto& v = m_fields->marks;
         for (auto it = v.begin(); it != v.end();) {
             if (it->startX >= rx - 1.f) {
-                removeMarkNodes(*it);
+                // klik setelah checkpoint = belum lolos, hapus
                 it = v.erase(it);
             } else {
-                if (it->open) {
-                    float w = it->span ? it->span->getContentSize().width : 1.f;
-                    it->endX = it->startX + w;
-                }
                 it->open = false;
                 ++it;
             }
@@ -288,69 +299,55 @@ struct $modify(IndicatorLayer, PlayLayer) {
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
 
+        auto mod = Mod::get();
         if (m_fields->tower) {
-            bool on = Mod::get()->getSettingValue<bool>("tower-enabled") && practiceOk();
-            m_fields->tower->setVisible(on);
+            m_fields->tower->setVisible(mod->getSettingValue<bool>("tower-enabled"));
+        }
+        if (m_fields->guideLayer) {
+            m_fields->guideLayer->setVisible(mod->getSettingValue<bool>("indicator-enabled"));
         }
         updateGuide();
 
         for (auto& m : m_fields->marks) {
-            if (m.open && m.span && m.player) {
-                float w = m.player->getPositionX() - m.startX;
-                if (w < 1.f) w = 1.f;
-                m.span->setContentSize({w, BAR_H});
+            if (m.open && m.player) {
+                float x = m.player->getPositionX();
+                if (x > m.startX) m.endX = x;
             }
         }
     }
 
     void onClickDown(PlayerObject* p) {
-        if (!shouldShow()) return;
-        if (!m_objectLayer) return;
-
         for (auto& m : m_fields->marks) {
             if (m.open && m.player == p) return;
         }
-
-        auto op = static_cast<GLubyte>(Mod::get()->getSettingValue<int64_t>("bar-opacity"));
-        ccColor3B c = p->m_isSecondPlayer ? ccColor3B{255, 90, 200} : ccColor3B{0, 230, 255};
-        float x = p->getPositionX();
-
         ClickMark m;
         m.player = p;
-        m.startX = x;
-        m.endX = x;
-        m.press = makeBar(ccColor4B{255, 255, 255, op}, x - 1.f, 2.f);
-        m.span = makeBar(ccColor4B{c.r, c.g, c.b, static_cast<GLubyte>(op * 0.6f)}, x, 1.f);
-        m_objectLayer->addChild(m.span, 99);
-        m_objectLayer->addChild(m.press, 100);
+        m.startX = p->getPositionX();
+        m.endX = m.startX;
         m_fields->marks.push_back(m);
 
-        while (m_fields->marks.size() > MAX_MARKS) {
-            removeMarkNodes(m_fields->marks.front());
+        if (m_fields->marks.size() > MAX_MARKS) {
             m_fields->marks.erase(m_fields->marks.begin());
         }
     }
 
     void onClickUp(PlayerObject* p) {
-        if (!m_objectLayer) return;
         for (auto it = m_fields->marks.rbegin(); it != m_fields->marks.rend(); ++it) {
             if (it->open && it->player == p) {
                 float x = p->getPositionX();
-                float w = x - it->startX;
-                if (w < 1.f) w = 1.f;
-                if (it->span) it->span->setContentSize({w, BAR_H});
-                it->endX = x;
-
-                auto op = static_cast<GLubyte>(Mod::get()->getSettingValue<int64_t>("bar-opacity"));
-                ccColor3B c = p->m_isSecondPlayer ? ccColor3B{255, 90, 200} : ccColor3B{0, 230, 255};
-                it->release = makeBar(ccColor4B{c.r, c.g, c.b, op}, x, 2.f);
-                m_objectLayer->addChild(it->release, 100);
+                it->endX = x < it->startX ? it->startX : x;
                 it->open = false;
                 return;
             }
         }
     }
 };
+
+static IndicatorLayer* getIndLayer() {
+    auto pl = PlayLayer::get();
+    if (!pl) return nullptr;
+    return static_cast<IndicatorLayer*>(pl);
+}
 
 struct $modify(IndicatorPlayer, PlayerObject) {
     bool pushButton(PlayerButton button) {
@@ -382,117 +379,156 @@ struct $modify(IndicatorPlayer, PlayerObject) {
     }
 };
 
-struct $modify(IndicatorPause, PauseLayer) {
-    struct Fields {
-        TextInput* input = nullptr;
-        CCLabelBMFont* status = nullptr;
-        std::vector<std::string> slots;
-        int idx = -1;
-    };
+// Baris tombol: < nama > New Save Load Off
+class SlotRow : public CCNode {
+public:
+    TextInput* m_input = nullptr;
+    std::vector<std::string> m_slots;
+    int m_idx = -1;
 
-    IndicatorLayer* getIndLayer() {
-        auto pl = PlayLayer::get();
-        if (!pl) return nullptr;
-        return static_cast<IndicatorLayer*>(pl);
+    static SlotRow* create(CCMenu* menu, CCPoint center) {
+        auto ret = new SlotRow();
+        if (ret->init(menu, center)) {
+            ret->autorelease();
+            return ret;
+        }
+        delete ret;
+        return nullptr;
     }
 
     void refreshSlots() {
         auto l = getIndLayer();
         if (!l) return;
-        m_fields->slots = splitSlots(
+        m_slots = splitSlots(
             Mod::get()->getSavedValue<std::string>("slots-" + l->levelBase(), "")
         );
     }
 
-    void setStatus(std::string const& s) {
-        if (m_fields->status) m_fields->status->setString(s.c_str());
+    std::string nextName() {
+        int n = static_cast<int>(m_slots.size()) + 1;
+        while (true) {
+            auto name = fmt::format("Run {}", n);
+            if (std::find(m_slots.begin(), m_slots.end(), name) == m_slots.end()) return name;
+            n++;
+        }
     }
 
-    void customSetup() {
-        PauseLayer::customSetup();
-        auto l = getIndLayer();
-        if (!l) return;
-        if (!l->practiceOk()) return;
-
+    bool init(CCMenu* menu, CCPoint center) {
+        if (!CCNode::init()) return false;
         refreshSlots();
-        auto winSize = CCDirector::get()->getWinSize();
-        float cx = winSize.width / 2.f;
 
-        auto menu = CCMenu::create();
-        menu->setPosition({0.f, 0.f});
-        this->addChild(menu, 50);
-
-        auto addBtn = [&](char const* text, SEL_MenuHandler sel, float x) {
+        auto add = [&](char const* text, SEL_MenuHandler sel, float dx) {
             auto spr = ButtonSprite::create(text);
-            spr->setScale(0.45f);
+            spr->setScale(0.38f);
             auto btn = CCMenuItemSpriteExtra::create(spr, this, sel);
-            btn->setPosition({x, UI_Y});
+            btn->setPosition({center.x + dx, center.y});
             menu->addChild(btn);
         };
-        addBtn("<", menu_selector(IndicatorPause::onSlotPrev), cx - 175.f);
-        addBtn(">", menu_selector(IndicatorPause::onSlotNext), cx - 35.f);
-        addBtn("Save", menu_selector(IndicatorPause::onSlotSave), cx + 15.f);
-        addBtn("Load", menu_selector(IndicatorPause::onSlotLoad), cx + 65.f);
-        addBtn("Off", menu_selector(IndicatorPause::onSlotOff), cx + 115.f);
+        add("<", menu_selector(SlotRow::onPrev), -150.f);
+        add(">", menu_selector(SlotRow::onNext), -34.f);
+        add("New", menu_selector(SlotRow::onNew), 6.f);
+        add("Save", menu_selector(SlotRow::onSave), 46.f);
+        add("Load", menu_selector(SlotRow::onLoad), 86.f);
+        add("Off", menu_selector(SlotRow::onOff), 121.f);
 
-        auto input = TextInput::create(100.f, "Slot name", "bigFont.fnt");
-        input->setPosition({cx - 105.f, UI_Y});
-        std::string first = m_fields->slots.empty() ? std::string("Slot 1") : m_fields->slots[0];
-        input->setString(first, false);
-        this->addChild(input, 50);
-        m_fields->input = input;
-        m_fields->idx = m_fields->slots.empty() ? -1 : 0;
+        m_input = TextInput::create(80.f, "Name", "bigFont.fnt");
+        m_input->setPosition({center.x - 92.f, center.y});
+        std::string first = m_slots.empty() ? std::string("Run 1") : m_slots[0];
+        m_input->setString(first, false);
+        m_idx = m_slots.empty() ? -1 : 0;
+        menu->addChild(m_input);
 
-        auto status = CCLabelBMFont::create("Practice slots", "bigFont.fnt");
-        status->setScale(0.3f);
-        status->setPosition({cx, UI_Y + 22.f});
-        this->addChild(status, 50);
-        m_fields->status = status;
+        return true;
     }
 
     void stepSlot(int dir) {
         refreshSlots();
-        auto& s = m_fields->slots;
-        if (s.empty()) {
-            setStatus("No saved slots");
+        if (m_slots.empty()) {
+            notify("No saved slots yet", false);
             return;
         }
-        int n = static_cast<int>(s.size());
-        int cur = m_fields->idx < 0 ? (dir > 0 ? -1 : 0) : m_fields->idx;
-        m_fields->idx = ((cur + dir) % n + n) % n;
-        if (m_fields->input) m_fields->input->setString(s[m_fields->idx], false);
-        setStatus(fmt::format("Slot {}/{}: {}", m_fields->idx + 1, n, s[m_fields->idx]));
+        int n = static_cast<int>(m_slots.size());
+        int cur = m_idx < 0 ? (dir > 0 ? -1 : 0) : m_idx;
+        m_idx = ((cur + dir) % n + n) % n;
+        if (m_input) m_input->setString(m_slots[m_idx], false);
     }
 
-    void onSlotPrev(CCObject*) { stepSlot(-1); }
-    void onSlotNext(CCObject*) { stepSlot(1); }
+    void onPrev(CCObject*) { stepSlot(-1); }
+    void onNext(CCObject*) { stepSlot(1); }
 
-    void onSlotSave(CCObject*) {
+    void onNew(CCObject*) {
+        refreshSlots();
+        if (m_input) m_input->setString(nextName(), false);
+        m_idx = -1;
+    }
+
+    void onSave(CCObject*) {
         auto l = getIndLayer();
-        if (!l || !m_fields->input) return;
-        std::string name = cleanName(m_fields->input->getString());
-        if (name.empty()) name = "Slot 1";
+        if (!l || !m_input) return;
+        std::string name = cleanName(m_input->getString());
+        if (name.empty()) name = nextName();
         int n = l->saveSlot(name);
         refreshSlots();
-        setStatus(fmt::format("Saved '{}': {} clicks", name, n));
-    }
-
-    void onSlotLoad(CCObject*) {
-        auto l = getIndLayer();
-        if (!l || !m_fields->input) return;
-        std::string name = cleanName(m_fields->input->getString());
-        int n = l->loadSlot(name);
-        if (n < 0) {
-            setStatus(fmt::format("'{}' not found", name));
+        m_input->setString(name, false);
+        auto it = std::find(m_slots.begin(), m_slots.end(), name);
+        m_idx = it == m_slots.end() ? -1 : static_cast<int>(it - m_slots.begin());
+        if (n <= 0) {
+            notify(fmt::format("Saved '{}' but no clicks were recorded", name), false);
         } else {
-            setStatus(fmt::format("Loaded '{}': {} clicks", name, n));
+            notify(fmt::format("Saved '{}': {} clicks", name, n), true);
         }
     }
 
-    void onSlotOff(CCObject*) {
+    void onLoad(CCObject*) {
+        auto l = getIndLayer();
+        if (!l || !m_input) return;
+        std::string name = cleanName(m_input->getString());
+        int n = l->loadSlot(name);
+        if (n < 0) {
+            notify(fmt::format("'{}' not found", name), false);
+        } else {
+            notify(fmt::format("Loaded '{}': {} clicks", name, n), true);
+        }
+    }
+
+    void onOff(CCObject*) {
         auto l = getIndLayer();
         if (!l) return;
         l->unloadGuide();
-        setStatus("Guide off");
+        notify("Guide off", true);
+    }
+};
+
+struct $modify(IndicatorPause, PauseLayer) {
+    void customSetup() {
+        PauseLayer::customSetup();
+        if (!PlayLayer::get()) return;
+
+        auto winSize = CCDirector::get()->getWinSize();
+        auto menu = CCMenu::create();
+        menu->setPosition({0.f, 0.f});
+        menu->setTouchPriority(-600);
+        this->addChild(menu, 50);
+
+        auto row = SlotRow::create(menu, CCPoint{winSize.width / 2.f, PAUSE_ROW_Y});
+        if (row) menu->addChild(row);
+    }
+};
+
+struct $modify(IndicatorEnd, EndLevelLayer) {
+    void customSetup() {
+        EndLevelLayer::customSetup();
+        if (!PlayLayer::get() || !m_mainLayer) return;
+
+        auto winSize = CCDirector::get()->getWinSize();
+        auto menu = CCMenu::create();
+        menu->setPosition({0.f, 0.f});
+        menu->setTouchPriority(-600);
+        m_mainLayer->addChild(menu, 50);
+
+        auto row = SlotRow::create(
+            menu, CCPoint{winSize.width / 2.f, winSize.height / 2.f + END_ROW_Y}
+        );
+        if (row) menu->addChild(row);
     }
 };
