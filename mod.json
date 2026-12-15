@@ -8,20 +8,14 @@
   },
   "id": "bncgfin-wq.lite",
   "name": "Click Indicator + Copy Icons",
-  "version": "v1.6.0",
+  "version": "v1.1.0",
   "developer": "bncgfin-wq",
-  "description": "In practice mode, shows the clicks you passed (failed clicks vanish when you respawn), with an input tower for P1 and P2. Also adds a Copy Icons button on other players' profiles.",
+  "description": "Save your passed clicks into named slots (pause menu and end screen) and see them in the level as press and release markers. Also adds a Copy Icons button on other players' profiles.",
   "settings": {
     "indicator-enabled": {
       "type": "bool",
       "name": "Click Indicator",
-      "description": "Show click markers in the level.",
-      "default": true
-    },
-    "practice-only": {
-      "type": "bool",
-      "name": "Practice mode only",
-      "description": "Only show the indicator and tower in practice mode.",
+      "description": "Show the loaded slot in the level: white line = press, colored block = hold, colored line = release.",
       "default": true
     },
     "tower-enabled": {
@@ -33,7 +27,7 @@
     "bar-opacity": {
       "type": "int",
       "name": "Marker opacity",
-      "description": "How visible the markers are (30 to 255).",
+      "description": "How visible the markers are (30 to 255). Load a slot again after changing this.",
       "default": 160,
       "min": 30,
       "max": 255
