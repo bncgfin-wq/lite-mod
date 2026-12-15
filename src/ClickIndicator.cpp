@@ -13,12 +13,13 @@ static constexpr size_t MAX_MARKS = 3000;
 // Urutan tumpukan penanda di level. Makin besar = makin di atas objek.
 static constexpr int Z_BASE = 100000;
 
-// Tower (0,0 = kiri bawah layar). Ubah kalau kurang pas.
-static constexpr float TOWER_X = 20.f;
-static constexpr float TOWER_Y = 60.f;
-static constexpr float TOWER_W = 20.f;
-static constexpr float TOWER_H = 140.f;
-static constexpr float LOOKAHEAD = 360.f;
+// Tower trapesium (0,0 = kiri bawah layar). Ubah kalau kurang pas.
+static constexpr float TOWER_X = 18.f;       // sisi kiri alas
+static constexpr float TOWER_Y = 42.f;       // tinggi alas dari bawah layar
+static constexpr float TOWER_BASE_W = 58.f;  // lebar alas
+static constexpr float TOWER_TOP_W = 30.f;   // lebar atas
+static constexpr float TOWER_H = 150.f;
+static constexpr float LOOKAHEAD = 360.f;    // jarak level yang terlihat di tower
 
 // Baris tombol slot. Ubah kalau menimpa tombol lain.
 static constexpr float PAUSE_ROW_Y = 16.f;   // dari bawah layar
@@ -37,10 +38,58 @@ struct ClickMark {
     bool open = true;
 };
 
+struct NoteNodes {
+    CCLayerColor* span = nullptr;
+    CCLayerColor* pressLine = nullptr;
+    CCLayerColor* relLine = nullptr;
+    CCLayerColor* pressSq = nullptr;
+    CCLayerColor* relSq = nullptr;
+    int state = -1;
+    bool vis = true;
+};
+
 static CCLayerColor* makeBar(ccColor4B color, float x, float w) {
     auto bar = CCLayerColor::create(color, w, BAR_H);
     bar->setPosition({x, BAR_Y});
     return bar;
+}
+
+static ccColor4F c4f(float r, float g, float b, float a) {
+    ccColor4F c;
+    c.r = r;
+    c.g = g;
+    c.b = b;
+    c.a = a;
+    return c;
+}
+
+static void drawQuad(CCDrawNode* d, CCPoint a, CCPoint b, CCPoint c, CCPoint e, ccColor4F col) {
+    CCPoint v[4] = {a, b, c, e};
+    d->drawPolygon(v, 4, col, 0.f, col);
+}
+
+static void setNoteVisible(NoteNodes& nn, bool v) {
+    if (nn.span) nn.span->setVisible(v);
+    if (nn.pressLine) nn.pressLine->setVisible(v);
+    if (nn.relLine) nn.relLine->setVisible(v);
+    if (nn.pressSq) nn.pressSq->setVisible(v);
+    if (nn.relSq) nn.relSq->setVisible(v);
+}
+
+// state: 0 = sudah lewat, 1 = sedang ditahan, 2 = klik berikutnya, 3 = klik nanti
+static void applyNoteOpacity(NoteNodes& nn, int state, GLubyte op) {
+    float mult = 1.f;
+    if (state == 0) mult = 0.18f;
+    else if (state == 3) mult = 0.65f;
+    float fillBoost = (state == 1 || state == 2) ? 1.3f : 1.f;
+
+    auto line = static_cast<GLubyte>(op * mult);
+    auto fill = static_cast<GLubyte>(op * 0.35f * mult * fillBoost);
+    if (nn.span) nn.span->setOpacity(fill);
+    if (nn.pressLine) nn.pressLine->setOpacity(line);
+    if (nn.relLine) nn.relLine->setOpacity(static_cast<GLubyte>(line * 0.7f));
+    if (nn.pressSq) nn.pressSq->setOpacity(line);
+    if (nn.relSq) nn.relSq->setOpacity(line);
 }
 
 static void notify(std::string const& msg, bool ok) {
@@ -113,11 +162,14 @@ struct $modify(IndicatorLayer, PlayLayer) {
     struct Fields {
         std::vector<ClickMark> marks;
         CCNode* tower = nullptr;
-        CCLayerColor* fill1 = nullptr;
-        CCLayerColor* fill2 = nullptr;
+        CCDrawNode* towerDraw = nullptr;
+        bool down1 = false;
+        bool down2 = false;
         std::vector<Note> guide;
-        std::vector<CCLayerColor*> guideNodes;  // balok di tower
-        CCNode* guideLayer = nullptr;           // garis di level
+        std::vector<NoteNodes> nodes;
+        CCNode* guideLayer = nullptr;
+        CCLayerColor* nowLine = nullptr;
+        CCLayerColor* nowSq = nullptr;
     };
 
     std::string levelBase() {
@@ -138,42 +190,119 @@ struct $modify(IndicatorLayer, PlayLayer) {
         this->addChild(group, 500);
         m_fields->tower = group;
 
-        for (int i = 0; i < 2; i++) {
-            float x = TOWER_X + i * (TOWER_W + 8.f);
-            ccColor3B c = (i == 0) ? ccColor3B{0, 230, 255} : ccColor3B{255, 90, 200};
-
-            auto bg = CCLayerColor::create(ccColor4B{40, 40, 40, 110}, TOWER_W, TOWER_H);
-            bg->setPosition({x, TOWER_Y});
-            group->addChild(bg, 0);
-
-            auto fill = CCLayerColor::create(ccColor4B{c.r, c.g, c.b, 255}, TOWER_W, TOWER_H);
-            fill->setPosition({x, TOWER_Y});
-            fill->setOpacity(0);
-            group->addChild(fill, 1);
-
-            auto base = CCLayerColor::create(ccColor4B{255, 60, 60, 220}, TOWER_W + 6.f, 4.f);
-            base->setPosition({x - 3.f, TOWER_Y - 5.f});
-            group->addChild(base, 3);
-
-            if (i == 0) m_fields->fill1 = fill;
-            else m_fields->fill2 = fill;
-        }
+        auto draw = CCDrawNode::create();
+        group->addChild(draw);
+        m_fields->towerDraw = draw;
     }
 
     void setTower(bool second, bool down) {
-        auto fill = second ? m_fields->fill2 : m_fields->fill1;
-        if (fill) fill->setOpacity(down ? 140 : 0);
+        if (second) m_fields->down2 = down;
+        else m_fields->down1 = down;
+    }
+
+    void drawTower() {
+        auto d = m_fields->towerDraw;
+        if (!d) return;
+        d->clear();
+
+        float cx = TOWER_X + TOWER_BASE_W / 2.f;
+        auto widthAt = [](float f) {
+            return TOWER_BASE_W - (TOWER_BASE_W - TOWER_TOP_W) * f;
+        };
+
+        // latar lajur
+        drawQuad(
+            d,
+            CCPoint(cx - widthAt(0.f) / 2.f, TOWER_Y),
+            CCPoint(cx + widthAt(0.f) / 2.f, TOWER_Y),
+            CCPoint(cx + widthAt(1.f) / 2.f, TOWER_Y + TOWER_H),
+            CCPoint(cx - widthAt(1.f) / 2.f, TOWER_Y + TOWER_H),
+            c4f(0.05f, 0.25f, 0.1f, 0.35f)
+        );
+
+        // tepi miring dan garis tengah
+        auto edge = c4f(0.3f, 1.f, 0.45f, 0.95f);
+        d->drawSegment(
+            CCPoint(cx - widthAt(0.f) / 2.f, TOWER_Y),
+            CCPoint(cx - widthAt(1.f) / 2.f, TOWER_Y + TOWER_H), 1.1f, edge
+        );
+        d->drawSegment(
+            CCPoint(cx + widthAt(0.f) / 2.f, TOWER_Y),
+            CCPoint(cx + widthAt(1.f) / 2.f, TOWER_Y + TOWER_H), 1.1f, edge
+        );
+        d->drawSegment(
+            CCPoint(cx, TOWER_Y), CCPoint(cx, TOWER_Y + TOWER_H), 0.4f,
+            c4f(0.3f, 1.f, 0.45f, 0.35f)
+        );
+
+        // blok klik yang akan datang
+        float px = m_player1 ? m_player1->getPositionX() : 0.f;
+        for (auto const& n : m_fields->guide) {
+            float d1 = n.x1 - px;
+            float d2 = n.x2 - px;
+            if (d2 < 0.f || d1 > LOOKAHEAD) continue;
+
+            float f1 = (d1 < 0.f ? 0.f : d1) / LOOKAHEAD;
+            float f2 = (d2 > LOOKAHEAD ? LOOKAHEAD : d2) / LOOKAHEAD;
+            if (f2 - f1 < 0.015f) f2 = f1 + 0.015f;
+
+            float y1 = TOWER_Y + f1 * TOWER_H;
+            float y2 = TOWER_Y + f2 * TOWER_H;
+            float w1 = widthAt(f1) / 2.f;
+            float w2 = widthAt(f2) / 2.f;
+
+            float xl1, xr1, xl2, xr2;
+            ccColor4F col;
+            if (!n.p2) {
+                xl1 = cx - w1 + 1.5f; xr1 = cx - 1.f;
+                xl2 = cx - w2 + 1.5f; xr2 = cx - 1.f;
+                col = c4f(0.3f, 1.f, 0.45f, 0.92f);
+            } else {
+                xl1 = cx + 1.f; xr1 = cx + w1 - 1.5f;
+                xl2 = cx + 1.f; xr2 = cx + w2 - 1.5f;
+                col = c4f(1.f, 0.45f, 0.86f, 0.92f);
+            }
+            drawQuad(
+                d,
+                CCPoint(xl1, y1), CCPoint(xr1, y1),
+                CCPoint(xr2, y2), CCPoint(xl2, y2), col
+            );
+        }
+
+        // alas: menyala saat tombol ditekan
+        float bw = TOWER_BASE_W / 2.f;
+        auto base1 = m_fields->down1 ? c4f(0.3f, 1.f, 0.45f, 1.f) : c4f(0.85f, 0.85f, 0.85f, 0.9f);
+        auto base2 = m_fields->down2 ? c4f(1.f, 0.45f, 0.86f, 1.f) : c4f(0.85f, 0.85f, 0.85f, 0.9f);
+        drawQuad(
+            d,
+            CCPoint(TOWER_X, TOWER_Y - 5.f), CCPoint(TOWER_X + bw - 0.5f, TOWER_Y - 5.f),
+            CCPoint(TOWER_X + bw - 0.5f, TOWER_Y), CCPoint(TOWER_X, TOWER_Y), base1
+        );
+        drawQuad(
+            d,
+            CCPoint(TOWER_X + bw + 0.5f, TOWER_Y - 5.f), CCPoint(TOWER_X + TOWER_BASE_W, TOWER_Y - 5.f),
+            CCPoint(TOWER_X + TOWER_BASE_W, TOWER_Y), CCPoint(TOWER_X + bw + 0.5f, TOWER_Y), base2
+        );
+
+        // tanda > dan < merah di ujung alas
+        auto red = c4f(1.f, 0.25f, 0.25f, 0.95f);
+        float ly = TOWER_Y - 2.5f;
+        float lx = TOWER_X - 4.f;
+        d->drawSegment(CCPoint(lx - 7.f, ly + 7.f), CCPoint(lx, ly), 1.3f, red);
+        d->drawSegment(CCPoint(lx, ly), CCPoint(lx - 7.f, ly - 7.f), 1.3f, red);
+        float rx = TOWER_X + TOWER_BASE_W + 4.f;
+        d->drawSegment(CCPoint(rx + 7.f, ly + 7.f), CCPoint(rx, ly), 1.3f, red);
+        d->drawSegment(CCPoint(rx, ly), CCPoint(rx + 7.f, ly - 7.f), 1.3f, red);
     }
 
     void clearGuideNodes() {
-        for (auto n : m_fields->guideNodes) {
-            if (n) n->removeFromParent();
-        }
-        m_fields->guideNodes.clear();
         if (m_fields->guideLayer) {
             m_fields->guideLayer->removeFromParent();
             m_fields->guideLayer = nullptr;
         }
+        m_fields->nodes.clear();
+        m_fields->nowLine = nullptr;
+        m_fields->nowSq = nullptr;
     }
 
     void unloadGuide() {
@@ -184,60 +313,90 @@ struct $modify(IndicatorLayer, PlayLayer) {
     void buildGuideNodes() {
         buildTower();
         clearGuideNodes();
+        if (!m_objectLayer) return;
 
         auto op = static_cast<GLubyte>(Mod::get()->getSettingValue<int64_t>("bar-opacity"));
 
-        CCNode* layer = nullptr;
-        if (m_objectLayer) {
-            layer = CCNode::create();
-            m_objectLayer->addChild(layer, Z_BASE);
-            m_fields->guideLayer = layer;
-        }
+        auto layer = CCNode::create();
+        m_objectLayer->addChild(layer, Z_BASE);
+        m_fields->guideLayer = layer;
 
         for (auto const& n : m_fields->guide) {
-            ccColor3B c = n.p2 ? ccColor3B{255, 90, 200} : ccColor3B{0, 230, 255};
-            ccColor3B tc = n.p2 ? ccColor3B{255, 160, 230} : ccColor3B{150, 255, 255};
+            ccColor3B c = n.p2 ? ccColor3B{255, 110, 220} : ccColor3B{70, 255, 120};
+            float w = n.x2 - n.x1;
+            if (w < 1.f) w = 1.f;
 
-            auto tnode = CCLayerColor::create(ccColor4B{tc.r, tc.g, tc.b, 220}, TOWER_W, 3.f);
-            tnode->setVisible(false);
-            m_fields->tower->addChild(tnode, 2);
-            m_fields->guideNodes.push_back(tnode);
+            NoteNodes nn;
+            nn.span = makeBar(ccColor4B{c.r, c.g, c.b, 255}, n.x1, w);
+            nn.pressLine = makeBar(ccColor4B{c.r, c.g, c.b, 255}, n.x1 - 1.f, 2.f);
+            nn.relLine = makeBar(ccColor4B{c.r, c.g, c.b, 255}, n.x2, 2.f);
+            nn.pressSq = CCLayerColor::create(ccColor4B{255, 255, 255, 255}, 8.f, 8.f);
+            nn.relSq = CCLayerColor::create(ccColor4B{c.r, c.g, c.b, 255}, 8.f, 8.f);
 
-            if (layer) {
-                float w = n.x2 - n.x1;
-                if (w < 1.f) w = 1.f;
-                auto span = makeBar(ccColor4B{c.r, c.g, c.b, static_cast<GLubyte>(op * 0.6f)}, n.x1, w);
-                auto press = makeBar(ccColor4B{255, 255, 255, op}, n.x1 - 1.f, 2.f);
-                auto rel = makeBar(ccColor4B{c.r, c.g, c.b, op}, n.x2, 2.f);
-                layer->addChild(span, 0);
-                layer->addChild(press, 1);
-                layer->addChild(rel, 1);
-            }
+            layer->addChild(nn.span, 0);
+            layer->addChild(nn.pressLine, 1);
+            layer->addChild(nn.relLine, 1);
+            layer->addChild(nn.pressSq, 2);
+            layer->addChild(nn.relSq, 2);
+
+            applyNoteOpacity(nn, 3, op);
+            nn.state = 3;
+            setNoteVisible(nn, false);
+            nn.vis = false;
+            m_fields->nodes.push_back(nn);
         }
+
+        auto nowLine = makeBar(ccColor4B{210, 210, 210, 150}, 0.f, 2.f);
+        layer->addChild(nowLine, 5);
+        m_fields->nowLine = nowLine;
+
+        auto nowSq = CCLayerColor::create(ccColor4B{255, 255, 255, 230}, 8.f, 8.f);
+        layer->addChild(nowSq, 6);
+        m_fields->nowSq = nowSq;
     }
 
-    void updateGuide() {
-        if (m_fields->guide.empty() || !m_fields->tower || !m_fields->tower->isVisible()) return;
-        float px = m_player1 ? m_player1->getPositionX() : 0.f;
-        for (size_t i = 0; i < m_fields->guide.size() && i < m_fields->guideNodes.size(); i++) {
-            auto const& n = m_fields->guide[i];
-            auto node = m_fields->guideNodes[i];
-            if (!node) continue;
-            float d1 = n.x1 - px;
-            float d2 = n.x2 - px;
-            if (d2 < -4.f || d1 > LOOKAHEAD) {
-                node->setVisible(false);
-                continue;
+    void updateGuideView() {
+        if (!m_fields->guideLayer || !m_player1) return;
+
+        float px = m_player1->getPositionX();
+        float py = m_player1->getPositionY();
+        auto op = static_cast<GLubyte>(Mod::get()->getSettingValue<int64_t>("bar-opacity"));
+
+        if (m_fields->nowLine) m_fields->nowLine->setPositionX(px - 1.f);
+        if (m_fields->nowSq) m_fields->nowSq->setPosition({px - 4.f, py - 4.f});
+
+        int next = -1;
+        for (size_t i = 0; i < m_fields->guide.size(); i++) {
+            if (m_fields->guide[i].x1 > px + 0.5f) {
+                next = static_cast<int>(i);
+                break;
             }
-            float b = d1 < 0.f ? 0.f : d1;
-            float t = d2 > LOOKAHEAD ? LOOKAHEAD : d2;
-            float h = ((t - b) / LOOKAHEAD) * TOWER_H;
-            if (h < 3.f) h = 3.f;
-            float y = TOWER_Y + (b / LOOKAHEAD) * TOWER_H;
-            float x = TOWER_X + (n.p2 ? (TOWER_W + 8.f) : 0.f);
-            node->setPosition({x, y});
-            node->setContentSize({TOWER_W, h});
-            node->setVisible(true);
+        }
+
+        for (size_t i = 0; i < m_fields->guide.size() && i < m_fields->nodes.size(); i++) {
+            auto const& n = m_fields->guide[i];
+            auto& nn = m_fields->nodes[i];
+
+            bool vis = (n.x2 - px > -300.f) && (n.x1 - px < 700.f);
+            if (vis != nn.vis) {
+                setNoteVisible(nn, vis);
+                nn.vis = vis;
+            }
+            if (!vis) continue;
+
+            int st;
+            if (n.x2 < px) st = 0;
+            else if (n.x1 <= px) st = 1;
+            else if (static_cast<int>(i) == next) st = 2;
+            else st = 3;
+
+            if (st != nn.state) {
+                nn.state = st;
+                applyNoteOpacity(nn, st, op);
+            }
+
+            if (nn.pressSq) nn.pressSq->setPosition({n.x1 - 4.f, py - 4.f});
+            if (nn.relSq) nn.relSq->setPosition({n.x2 - 4.f, py - 4.f});
         }
     }
 
@@ -270,6 +429,9 @@ struct $modify(IndicatorLayer, PlayLayer) {
         if (std::find(list.begin(), list.end(), name) == list.end()) return -1;
 
         auto notes = decodeNotes(mod->getSavedValue<std::string>("slot-" + base + "-" + name, ""));
+        std::sort(notes.begin(), notes.end(), [](Note const& a, Note const& b) {
+            return a.x1 < b.x1;
+        });
         m_fields->guide = notes;
         buildGuideNodes();
         return static_cast<int>(notes.size());
@@ -278,8 +440,8 @@ struct $modify(IndicatorLayer, PlayLayer) {
     void resetLevel() {
         PlayLayer::resetLevel();
 
-        setTower(false, false);
-        setTower(true, false);
+        m_fields->down1 = false;
+        m_fields->down2 = false;
 
         // Posisi respawn (checkpoint atau awal level)
         float rx = m_player1 ? m_player1->getPositionX() : 0.f;
@@ -300,13 +462,15 @@ struct $modify(IndicatorLayer, PlayLayer) {
         PlayLayer::postUpdate(dt);
 
         auto mod = Mod::get();
+        bool towerOn = mod->getSettingValue<bool>("tower-enabled");
         if (m_fields->tower) {
-            m_fields->tower->setVisible(mod->getSettingValue<bool>("tower-enabled"));
+            m_fields->tower->setVisible(towerOn);
+            if (towerOn) drawTower();
         }
         if (m_fields->guideLayer) {
             m_fields->guideLayer->setVisible(mod->getSettingValue<bool>("indicator-enabled"));
         }
-        updateGuide();
+        updateGuideView();
 
         for (auto& m : m_fields->marks) {
             if (m.open && m.player) {
